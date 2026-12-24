@@ -1,0 +1,878 @@
+syntax = "proto3";
+
+// The local service API: how the CLI and the tray app control the node
+// agent on the same machine, over a Unix socket in a directory of its own
+// (docs/design/desktop-client.md "Desktop client"). Nothing in it is a public address, a key
+// or a secret (PRD S1, S4): nodes and spaces are opaque ids (hex),
+// addresses are the overlay's, and what failed is named from fixed
+// vocabularies. The exception is Diagnose's host parts, root's only.
+//
+// Who may call what is the service's: the socket's directory admits root
+// and the `thinkpol` group; every call checks the caller's credentials
+// again, and TailLogs is root's only.
+package thinkpol.localapi.v1;
+
+import "google/protobuf/duration.proto";
+import "google/protobuf/timestamp.proto";
+
+service LocalService {
+  // GetStatus reports the node's state.
+  rpc GetStatus(GetStatusRequest) returns (GetStatusResponse);
+  // WatchStatus sends the status at once, then every interval, until the
+  // client goes away or the service stops (the stream then ends cleanly).
+  rpc WatchStatus(WatchStatusRequest) returns (stream WatchStatusResponse);
+  // Connect brings a device's data plane up on its latest map and returns
+  // once it is up. A device removed from its space connects once a map
+  // includes it again. Fails with FAILED_PRECONDITION "server_mode" on a
+  // server, UNAVAILABLE when the start failed (the message is
+  // "start_failed:" and the step's code: "tun", "engine", or an Apply
+  // step as in DataPlane.last_apply_error).
+  rpc Connect(ConnectRequest) returns (ConnectResponse);
+  // Disconnect takes a device's data plane down and returns once it is
+  // down; the device goes on following its space's maps.
+  rpc Disconnect(DisconnectRequest) returns (DisconnectResponse);
+  // ListSpaces lists the spaces the node is enrolled in; one is active.
+  rpc ListSpaces(ListSpacesRequest) returns (ListSpacesResponse);
+  // SetSplitTunnel sets what the device sends into the tunnel: "space",
+  // what the space's rules say; "off", everything but the local ranges;
+  // "domestic-direct", that but the space's domestic list. The choice is
+  // stored in the device's preferences, which only the service writes.
+  // INVALID_ARGUMENT "unknown_split_tunnel" for another name;
+  // FAILED_PRECONDITION "split_tunnel_unavailable" when the space can't
+  // build it (the choice is kept, enforced failing closed), "server_mode"
+  // on a server.
+  rpc SetSplitTunnel(SetSplitTunnelRequest) returns (SetSplitTunnelResponse);
+  // SetConnectOnBoot sets whether the service connects the device at a
+  // boot's first start, stored in the device's preferences, which only
+  // the service writes; it takes effect at the next boot (GetStatus shows
+  // it). FAILED_PRECONDITION "server_mode" on a server.
+  rpc SetConnectOnBoot(SetConnectOnBootRequest) returns (SetConnectOnBootResponse);
+  // SetKillSwitch turns the device's kill switch on or off, stored in the
+  // device's preferences, in effect at once: while it is on and the
+  // tunnel is down, nothing leaves but traffic to the entries (and the
+  // LAN with allow-LAN). FAILED_PRECONDITION "server_mode" on a server.
+  rpc SetKillSwitch(SetKillSwitchRequest) returns (SetKillSwitchResponse);
+  // SetAllowLAN sets whether the private subnets the device is on go direct,
+  // past the kill switch too (as do link-local and multicast addresses),
+  // stored and in effect as SetKillSwitch. FAILED_PRECONDITION "server_mode" on a server.
+  rpc SetAllowLAN(SetAllowLANRequest) returns (SetAllowLANResponse);
+  // TailLogs sends the agent's in-memory log: the last lines, then, when
+  // following, every new line until the client goes away or the service
+  // stops. Root only: debug lines may quote the map.
+  rpc TailLogs(TailLogsRequest) returns (stream TailLogsResponse);
+  // Diagnose takes a snapshot of what the node changed on the host and
+  // what the host shows of it (`thinkpol diag`), changing nothing. The
+  // group gets the parts without public addresses; the rest are root's,
+  // and the group's snapshot marks them unreadable.
+  rpc Diagnose(DiagnoseRequest) returns (DiagnoseResponse);
+}
+
+message GetStatusRequest {}
+
+message GetStatusResponse {
+  Status status = 1;
+}
+
+message WatchStatusRequest {
+  // Between two statuses; at least 250ms, 1s when unset.
+  google.protobuf.Duration interval = 1;
+}
+
+message WatchStatusResponse {
+  Status status = 1;
+}
+
+message ConnectRequest {}
+
+message ConnectResponse {
+  Status status = 1;
+}
+
+message DisconnectRequest {}
+
+message DisconnectResponse {
+  Status status = 1;
+}
+
+message ListSpacesRequest {}
+
+message ListSpacesResponse {
+  repeated Space spaces = 1;
+}
+
+message SetSplitTunnelRequest {
+  string split_tunnel = 1;
+}
+
+message SetSplitTunnelResponse {
+  Status status = 1;
+}
+
+message SetConnectOnBootRequest {
+  bool on = 1;
+}
+
+message SetConnectOnBootResponse {
+  Status status = 1;
+}
+
+message SetKillSwitchRequest {
+  bool on = 1;
+}
+
+message SetKillSwitchResponse {
+  Status status = 1;
+}
+
+message SetAllowLANRequest {
+  bool on = 1;
+}
+
+message SetAllowLANResponse {
+  Status status = 1;
+}
+
+message TailLogsRequest {
+  // The last lines to send first; 0 sends 100.
+  uint32 lines = 1;
+  // Keep sending new lines.
+  bool follow = 2;
+}
+
+message TailLogsResponse {
+  // Lines as the agent wrote them; render them sanitized all the same.
+  repeated string lines = 1;
+  // Lines dropped from the ring before they could be sent.
+  uint64 missed = 2;
+}
+
+message DiagnoseRequest {}
+
+message DiagnoseResponse {
+  Diagnostics diagnostics = 1;
+}
+
+// Diagnostics is `thinkpol diag`'s snapshot: the evidence a device run
+// records. `thinkpol diag` writes it as JSON with these field names
+// (snake_case) and every field present, unset ones as their zero value
+// or null, but a guard's or a kill switch's `present`, left out when it
+// couldn't be told. A part the agent couldn't read has `unreadable` set
+// to why, and nothing else; a part without it was read, and what it
+// lists is all there is. No key, token or session id is in it;
+// endpoints and addresses are, in the host parts, which only root gets.
+message Diagnostics {
+  // The schema. Bumped when a field is removed or renamed or its type or
+  // meaning changes; not when a field is added. `unreadable` texts are
+  // free-form, and the values of enumerated strings (a route's type, an
+  // Apply's step) may grow without a bump. This is the service's; the
+  // CLI's JSON carries the CLI's own (the localapi package doc's "JSON").
+  uint32 schema_version = 1;
+  google.protobuf.Timestamp taken_at = 2;
+  // The agent's OS ("linux", "darwin") and version; in a snapshot taken
+  // without the agent, the CLI's.
+  string os = 3;
+  string agent_version = 4;
+  // Who took it: "running", the agent; "not_running" (nothing accepted
+  // the local API's connection) or "not_answering" (no snapshot came in
+  // time), root's diag reading the host itself with the agent's readers;
+  // "restarted_during_read", root's diag too, with an agent answering
+  // once the host was read.
+  // Without the agent, status is null, status_unreadable says why, and
+  // tun and last_apply are unreadable for the same reason; the host parts
+  // and last_run are read from the host as the agent reads them.
+  string agent = 16;
+  string status_unreadable = 17;
+  // The caller got the host parts (routes, policy_rules, guard,
+  // kill_switch, dns):
+  // root and the service's user do; the group's snapshot has them
+  // unreadable.
+  bool host_parts = 5;
+  // The status GetStatus serves.
+  Status status = 6;
+  // The overlay's TUN as the host reports it.
+  DiagInterface tun = 7;
+  // The device's data plane's last Apply: its steps with their timings.
+  DiagApply last_apply = 8;
+  // The routes and policy rules the agent's owners hold, as the kernel
+  // reports them, whether or not the data plane runs (a crash's show
+  // too). Host parts.
+  DiagRoutes routes = 9;
+  DiagRules policy_rules = 10;
+  // The IPv6 leak guard as the host holds it. A host part.
+  DiagGuard guard = 11;
+  // The kill switch as the host holds it, on or off, whatever left it
+  // (a crashed or stopped run's included). A host part.
+  DiagKillSwitch kill_switch = 15;
+  // The resolvers the host uses, for the overlay's names and the rest, as
+  // it reports them (Linux: resolv.conf and systemd-resolved; macOS:
+  // scutil --dns). A host part.
+  DiagDns dns = 12;
+  // Drop-ins for the service's systemd unit (thinkpol.service.d/*.conf):
+  // unsupported, since one can replace the command line behind
+  // config.json's back. None on macOS, where launchd has no drop-ins.
+  DiagDropIns service_drop_ins = 13;
+  // What the previous run under a device's service left on its stderr
+  // (the crash trace file, emptied at each start once read): a panic's or
+  // a fatal error's trace, or the error it exited with. Empty when it left
+  // nothing (it stopped cleanly) and on a server, which keeps no trace.
+  // Root only, like the host parts: the group's snapshot has it
+  // unreadable when there is one.
+  DiagLastRun last_run = 14;
+}
+
+// The head of the previous run's stderr, line by line.
+message DiagLastRun {
+  string unreadable = 1;
+  repeated string lines = 2;
+  // The trace was longer than what is kept (64 KiB).
+  bool truncated = 3;
+}
+
+// The drop-in files found, by path.
+message DiagDropIns {
+  string unreadable = 1;
+  repeated string paths = 2;
+}
+
+// An interface as the host reports it.
+message DiagInterface {
+  string unreadable = 1;
+  string name = 2;
+  uint32 index = 3;
+  uint32 mtu = 4;
+  // Administratively up, and running (the OS's IFF_UP, IFF_RUNNING).
+  bool up = 5;
+  bool running = 6;
+  // Its addresses, each with its prefix length.
+  repeated string addresses = 7;
+}
+
+// An Apply of a map's section by a device's data plane.
+message DiagApply {
+  string unreadable = 1;
+  google.protobuf.Timestamp started = 2;
+  google.protobuf.Duration took = 3;
+  // The step it failed at, as DataPlane.last_apply_error; "" when it
+  // didn't.
+  string failed = 4;
+  // In the order they ran; a step's time runs from the end of the one
+  // before it.
+  repeated DiagApplyStep steps = 5;
+}
+
+message DiagApplyStep {
+  // A step of DataPlane.last_apply_error's vocabulary, or "rules"
+  // (compiling the routing rules) or "route_table_shrink" (the direct
+  // routes taken out first), neither of which fails an Apply.
+  string step = 1;
+  google.protobuf.Duration took = 2;
+  bool failed = 3;
+}
+
+message DiagRoutes {
+  string unreadable = 1;
+  repeated DiagRoute routes = 2;
+  // macOS: routes carrying RTF_PROTO2, the flag the agent's owners mark
+  // theirs with, that no owner's record names: another program's, or
+  // what an agent left without recording it (owner "").
+  repeated DiagRoute unrecorded_proto2 = 3;
+}
+
+// A route one of the agent's owners holds.
+message DiagRoute {
+  // "overlay", "supervisor", "route-table".
+  string owner = 1;
+  // "IPv4", "IPv6".
+  string family = 2;
+  string destination = 3;
+  // The kernel's type: "unicast", "throw", "unreachable", "blackhole",
+  // "prohibit", or its number.
+  string type = 4;
+  string gateway = 5;
+  string interface = 6;
+  // The kernel's metric and table (Linux: 254 is main); 0 on macOS.
+  uint32 metric = 7;
+  uint32 table = 8;
+  // The interface a scoped route (macOS RTF_IFSCOPE) is scoped to.
+  string scope = 9;
+}
+
+message DiagRules {
+  string unreadable = 1;
+  repeated DiagRule rules = 2;
+}
+
+// A policy rule one of the agent's owners holds (Linux; macOS has none).
+message DiagRule {
+  string owner = 1;
+  string family = 2;
+  uint32 priority = 3;
+  uint32 table = 4;
+  string destination = 5;
+  string oif = 6;
+  // `fwmark mark/mask`.
+  uint32 mark = 7;
+  uint32 mask = 8;
+  bool invert = 9;
+  // `suppress_prefixlength`; -1 without one.
+  int32 suppress_prefixlen = 10;
+  // What the rule does: "lookup" (in table), "goto", "nop", "blackhole",
+  // "unreachable", "prohibit", or the kernel's number.
+  string action = 11;
+  // The rule has something the agent never sets: a selector this
+  // doesn't show (an iif, a range of ports...), a partial mark mask, or a
+  // suppress_prefixlength other than 0; the action is apart.
+  bool other = 12;
+  string source = 13;
+  // `ipproto`, `sport`, `dport` and `uidrange` of one; 0 without.
+  uint32 ip_protocol = 14;
+  uint32 source_port = 15;
+  uint32 destination_port = 16;
+  uint32 uid = 17;
+}
+
+// The IPv6 leak guard as the host holds it.
+message DiagGuard {
+  string unreadable = 1;
+  // "nftables table inet thinkpol-guard", "pf anchor
+  // com.apple/000.thinkpol", on Windows its WFP sublayer.
+  string where = 2;
+  // The host holds the guard (the table exists; the anchor lists rules).
+  // Unset, and left out of the JSON, when that couldn't be told (the
+  // anchor's rules unreadable).
+  optional bool present = 3;
+  DiagGuardRules rules = 4;
+  // What the guard lets out by destination, as the fewest prefixes.
+  DiagPrefixes exempt = 5;
+  DiagNftables nftables = 6;
+  DiagPf pf = 7;
+}
+
+// The kill switch as the host holds it: Linux's nftables table, macOS's
+// pf anchor and its tables.
+message DiagKillSwitch {
+  string unreadable = 1;
+  // "nftables table inet thinkpol-killswitch", "pf anchor
+  // com.apple/001.thinkpol-killswitch".
+  string where = 2;
+  // The host holds it (the table exists; the anchor lists rules). Unset,
+  // and left out of the JSON, when that couldn't be told (the anchor's
+  // rules unreadable).
+  optional bool present = 3;
+  // Its rules in order with their counters, as the guard's are.
+  DiagGuardRules rules = 4;
+  // Its nftables sets or pf tables, by name, each with its size; their
+  // entries (public addresses) are left out.
+  DiagKillSwitchSets sets = 5;
+  DiagNftables nftables = 6;
+  DiagKillSwitchPf pf = 7;
+}
+
+message DiagKillSwitchSets {
+  string unreadable = 1;
+  repeated DiagKillSwitchSet sets = 2;
+}
+
+message DiagKillSwitchSet {
+  // "allow4", "direct6", "thinkpol_killswitch"...
+  string name = 1;
+  string unreadable = 2;
+  // Linux: the intervals the set holds (a prefix or a range each);
+  // macOS: the addresses and prefixes `pfctl -T show` lists.
+  uint32 entries = 3;
+}
+
+// pf's state as it concerns the kill switch (macOS).
+message DiagKillSwitchPf {
+  DiagPfEnabled enabled = 1;
+  // The kill switch's own `pfctl -E` reference, apart from the guard's.
+  DiagPfReference reference = 2;
+}
+
+message DiagGuardRules {
+  string unreadable = 1;
+  repeated DiagGuardRule rules = 2;
+}
+
+// A rule of the guard's or the kill switch's as the host lists it,
+// with its counters.
+message DiagGuardRule {
+  // The nftables chain (Linux) or the WFP layer (Windows).
+  string chain = 1;
+  // pfctl's line (macOS); on Linux the expressions rendered nft-like
+  // (raw payloads as `@nh,192,128`; an expression it doesn't know shows
+  // as its type); on Windows a WFP filter, another program's that may
+  // decide before the guard's included, which says so.
+  string text = 2;
+  // The rule has counters (Linux: a counter expression).
+  bool counted = 3;
+  uint64 packets = 4;
+  uint64 bytes = 5;
+  // pf's (macOS).
+  uint64 evaluations = 6;
+  uint64 states = 7;
+}
+
+message DiagPrefixes {
+  string unreadable = 1;
+  repeated string prefixes = 2;
+}
+
+// The guard's or the kill switch's table's own state (Linux).
+message DiagNftables {
+  // The table's chains are unhooked: it enforces nothing.
+  bool dormant = 1;
+  string chains_unreadable = 2;
+  repeated DiagNftChain chains = 3;
+}
+
+message DiagNftChain {
+  string name = 1;
+  // A base chain's hook ("output"), priority and policy.
+  string hook = 2;
+  int32 priority = 3;
+  string policy = 4;
+}
+
+// pf's state as it concerns the guard (macOS).
+message DiagPf {
+  DiagPfEnabled enabled = 1;
+  DiagPfGuardCheck guard_check = 2;
+  DiagPfReference reference = 3;
+}
+
+message DiagPfEnabled {
+  string unreadable = 1;
+  bool enabled = 2;
+}
+
+// What pf's listings show of how its main ruleset reaches the anchor.
+message DiagPfGuardCheck {
+  string unreadable = 1;
+  // The guard's own check of the main ruleset: "hooked" (`anchor
+  // "com.apple/*"` reached), "bypassed" (a quick pass above it may end
+  // evaluation first), "missing" (no such anchor rule).
+  string state = 2;
+  // Its evidence: the main ruleset's lines up to the hook (all of them
+  // without one).
+  repeated string main_rules = 3;
+  // Every interface pf skips (`set skip on`), and the anchors under
+  // com.apple that sort before the guard's.
+  repeated string skipped = 4;
+  repeated string anchors_before = 5;
+}
+
+// The guard's or the kill switch's `pfctl -E` reference, by the pid of
+// the pfctl that took it.
+message DiagPfReference {
+  string unreadable = 1;
+  // Its owner's record names a reference.
+  bool recorded = 2;
+  // A record of another boot session: it holds nothing now.
+  bool stale = 3;
+  uint32 pid = 4;
+  // The record names it by the pid alone (its value not read yet).
+  bool pid_only = 5;
+  // pf lists it as taken by that pid; held_unreadable says why pf's
+  // listing couldn't tell.
+  bool held = 6;
+  string held_unreadable = 7;
+}
+
+message DiagDns {
+  string unreadable = 1;
+  repeated DiagDnsSource sources = 2;
+}
+
+// One place the OS keeps resolvers: "resolv.conf", "systemd-resolved",
+// "scutil --dns".
+message DiagDnsSource {
+  string name = 1;
+  string unreadable = 2;
+  // The source is there (systemd-resolved runs; resolv.conf exists).
+  bool present = 3;
+  repeated DiagResolver resolvers = 4;
+}
+
+// A resolver configuration the OS holds.
+message DiagResolver {
+  // The link it is for (a systemd-resolved link, scutil's if_index); ""
+  // for a global one.
+  string interface = 1;
+  // scutil lists it for queries scoped to the interface only.
+  bool scoped = 2;
+  repeated string servers = 3;
+  // The names it is asked for: systemd-resolved's domains as it reports
+  // them ("~" before a routing-only one; "~." takes every name);
+  // scutil's match domain.
+  repeated string domains = 4;
+  // Search domains (resolv.conf, scutil).
+  repeated string search = 5;
+  // scutil's order, flags and reach; resolv.conf's or scutil's options.
+  uint32 order = 6;
+  string flags = 7;
+  string reach = 8;
+  repeated string options = 9;
+  // resolv.conf is the node's own rewrite (the original in comments).
+  bool node_written = 10;
+}
+
+// A space the node is enrolled in. Names are the controller's: a node
+// knows its spaces by id.
+message Space {
+  string id = 1;
+  bool active = 2;
+}
+
+message Status {
+  Mode mode = 1;
+  // The active space.
+  string space_id = 2;
+  // The version of the map the node follows.
+  uint64 map_version = 3;
+  // The map has no section for the node: it was removed from the space.
+  bool removed = 4;
+  // What the node's own side does; reach says whether anything answers.
+  Tunnel tunnel = 5;
+  // A start, an Apply or serving the map failed and is retried.
+  bool retrying = 6;
+  Health health = 7;
+  // A device's data plane, while it is up. A server's is its space's
+  // worker's report of itself, taken for this status: unset, with
+  // data_plane_error saying why, when a ready worker gives none.
+  DataPlane data_plane = 8;
+  // A server's workers, one per space, and its public listeners.
+  repeated Worker workers = 9;
+  repeated PublicListener public_listeners = 10;
+  // A device's split tunnel, as SetSplitTunnel names it, and whether its
+  // data plane enforces it yet.
+  string split_tunnel = 11;
+  bool rules_enforced = 12;
+  // The map can't build it (no chain, or no domestic list): it is
+  // enforced failing closed until it can.
+  bool split_tunnel_unavailable = 13;
+  // A server's uplink and what it carries.
+  Uplink uplink = 14;
+  // The maps the node was given and refused since it started: invalid,
+  // or not its space's (one merely not newer, the same map read again,
+  // isn't counted). One that keeps growing is someone handing it maps it
+  // refuses.
+  uint64 maps_refused = 15;
+  // A device's connect-on-boot: whether the service connects it at a
+  // boot's first start.
+  bool connect_on_boot = 16;
+  // The previous run under a device's service crashed or exited with an
+  // error: it left a trace on its stderr, which Diagnose's last_run has.
+  bool last_run_crashed = 17;
+  // The service's crash trace file was there but wasn't read: Diagnose's
+  // last_run says why.
+  bool last_run_unreadable = 18;
+  // A device's kill switch.
+  KillSwitch kill_switch = 19;
+  // The running agent's version, as `thinkpol version` prints it: after
+  // `thinkpol service update`, the installed binary's.
+  string agent_version = 20;
+  // What a device's route table takes into the tunnel, by config.json's
+  // mode, tunnel or network; unspecified on a server.
+  RouteScope route_scope = 21;
+  // Which of a device's relays answer, while its data plane is up.
+  Reach reach = 22;
+  // Why a ready worker's data plane isn't shown: "no_answer" (it gave
+  // none in time) or "bad_report" (what it gave can't be read).
+  string data_plane_error = 23;
+}
+
+// Reach counts a device's relays: the nodes it links to itself.
+message Reach {
+  uint32 relays_up = 1;
+  uint32 relays = 2;
+  // The relay the traffic no other rule names goes through now, by name
+  // (its id where the map names none); empty before the first packet and
+  // where that traffic stays outside the tunnel.
+  string via = 3;
+}
+
+// KillSwitch is a device's kill switch.
+message KillSwitch {
+  // The toggles in effect: the member's, else config.json's defaults.
+  bool on = 1;
+  bool allow_lan = 2;
+  // The rules are meant to be in place now: the toggle is on, or the
+  // connection is meant up with the split tunnel "off" or
+  // "domestic-direct" (the crash posture).
+  bool active = 3;
+  // The host holds what is meant (in place, or rightly not); error says
+  // why not: "apply_failed", "remove_failed", "unsupported",
+  // "not_applied" (the agent hasn't put it as meant yet: it is starting,
+  // or leaves the host alone while its map makes it a server), or
+  // "overlay_routes" (it is on, but the device routes the overlay alone,
+  // where it is never applied).
+  bool enforced = 4;
+  string error = 5;
+  // The subnets allow-LAN sends direct now, on whether the kill switch is or
+  // not: the private ones the device's interfaces are on.
+  repeated string lan_subnets = 6;
+}
+
+// Uplink is a server's way to the internet, for its spaces that allow
+// egress.
+message Uplink {
+  // What the spaces' members leave by: the interface config.json names, or
+  // that of the node's default route; empty without one (error says why), and
+  // then no space has egress.
+  string interface = 1;
+  bool ipv4 = 2;
+  bool ipv6 = 3;
+  // Whether the node forwards each family.
+  bool forwarding4 = 4;
+  bool forwarding6 = 5;
+  // Why there is no uplink, a code: "no_default_route", "interface_down"
+  // (configured_interface is missing, down or without an address),
+  // "uplink_unusable", "uplink_unknown", "unsupported".
+  string error = 6;
+  // server.egress.interface, when set.
+  string configured_interface = 7;
+}
+
+// RouteScope is what a device's route table takes into the tunnel.
+enum RouteScope {
+  ROUTE_SCOPE_UNSPECIFIED = 0; // a server
+  // Everything but what the rules send direct (the default).
+  ROUTE_SCOPE_ALL = 1;
+  // The other nodes' overlay addresses alone, beside another VPN that
+  // keeps everything else: the rules, chains and split tunnel don't
+  // apply, names outside the space resolve direct, and there is no kill
+  // switch or IPv6 leak guard.
+  ROUTE_SCOPE_OVERLAY = 2;
+}
+
+enum Mode {
+  MODE_UNSPECIFIED = 0; // not set: an agent never reports it
+  MODE_DEVICE = 1;
+  MODE_SERVER = 2;
+}
+
+enum Tunnel {
+  TUNNEL_UNSPECIFIED = 0;
+  // Down on purpose.
+  TUNNEL_STOPPED = 1;
+  // Meant to be up, on its way there for the first time.
+  TUNNEL_STARTING = 2;
+  // A device's data plane is up, whether or not a relay answers.
+  TUNNEL_RUNNING = 3;
+  // A server serves its space.
+  TUNNEL_SERVING = 4;
+  // Meant to be up, but starting it failed; it is tried again.
+  TUNNEL_RETRYING = 5;
+  // Meant to be up, but the map has no place for the node.
+  TUNNEL_REMOVED = 6;
+}
+
+message Health {
+  HealthLevel level = 1;
+  // What is wrong, worst first, from a fixed vocabulary (e.g.
+  // "stopped", "no_link_up", "apply_failed", "worker_down").
+  repeated string problems = 2;
+  // Why "dns_not_protected", while it is a problem: short causes for a
+  // person (e.g. `DNS set by hand on "Wi-Fi"`), naming no server address,
+  // only a network service or link and match domains. Empty otherwise.
+  repeated string dns_causes = 3;
+  // What the map asks of the node that its config.json doesn't list, so it
+  // isn't used: a role ("relay"), a "udp listener", a "link to <node> over
+  // udp". reason is the problem it is under, "role_not_allowed" or
+  // "transport_not_allowed".
+  repeated Skip not_allowed = 4;
+}
+
+enum HealthLevel {
+  HEALTH_LEVEL_UNSPECIFIED = 0;
+  HEALTH_LEVEL_OK = 1;
+  HEALTH_LEVEL_DEGRADED = 2;
+  HEALTH_LEVEL_DOWN = 3;
+}
+
+message DataPlane {
+  // The overlay's MTU.
+  uint32 mtu = 1;
+  // Whether the overlay carries IPv6, and if not, why, a code:
+  // "mtu_below_1280", "no_ipv6_address", "other".
+  bool ipv6 = 2;
+  string ipv6_off = 3;
+  // The step the last Apply failed at, a code ("section", "removals",
+  // "interface", "devices", "router", "route_table"), empty if it
+  // succeeded.
+  string last_apply_error = 4;
+  repeated Peer peers = 5;
+  repeated Neighbor neighbors = 6;
+  // One per WireGuard device: "overlay", and a chain's name per chain
+  // (TP-030).
+  repeated Egress egresses = 7;
+  // What the map held that the node left out, and why.
+  repeated Skip skipped = 8;
+  // The listeners the device serves.
+  uint32 listeners = 9;
+  // The router's and the path layer's counters by name ("router.no_route",
+  // "path.no_path", ...), and the route table's ("route_table.routes",
+  // "route_table.reapplies", "route_table.rules_ahead") while it enforces
+  // the rules, among them its re-applies by trigger
+  // ("route_table.reapplies.change", ".backstop", ".retry", ".resume",
+  // ".guard") and the routing events its watcher counted by kind
+  // ("route_table.events.links", ".addresses", ".routes", ".own_routes",
+  // ".rules", ".lost"), and how often the overlay interface was re-applied
+  // after its link came up ("interface.reapplies").
+  map<string, uint64> counters = 10;
+  // The overlay's TUN, by the name the OS gave it.
+  string interface = 11;
+}
+
+// A WireGuard peer.
+message Peer {
+  string node_id = 1;
+  // The WireGuard device (egress) it is on.
+  string device = 2;
+  // Its overlay addresses.
+  repeated string addresses = 3;
+  // The node its packets leave through now (the entry in use, or the
+  // peer itself); empty before the first packet or without a path.
+  string first_hop = 4;
+  google.protobuf.Timestamp last_handshake = 5;
+  uint64 rx_bytes = 6;
+  uint64 tx_bytes = 7;
+  // Its name in the space; empty on a server, which knows ids only.
+  string name = 8;
+}
+
+// An adjacent node and the links to it.
+message Neighbor {
+  string node_id = 1;
+  bool up = 2;
+  google.protobuf.Duration up_for = 3;
+  google.protobuf.Duration rtt = 4;
+  // This node dials it.
+  bool dialed = 5;
+  repeated Link links = 6;
+  // When it came up (up_for before the status was taken), on the node's
+  // clock; unset while down. Compare it with other instants rather than
+  // subtracting up_for from a later clock reading.
+  google.protobuf.Timestamp up_since = 7;
+  // Fresh connections dialed to a dialed node because the link was degraded
+  // (path's doc, "Switching").
+  uint64 redials = 8;
+  reserved 9, 10;
+  reserved "redials_moved", "redials_kept";
+}
+
+message Link {
+  string transport = 1;
+  bool dialed = 2;
+  // Which of the map's endpoints of the link was dialed; -1 for a link
+  // the neighbor dialed.
+  int32 endpoint = 3;
+  // The link the neighbor's traffic goes out on.
+  bool active = 4;
+  bool up = 5;
+  google.protobuf.Duration up_for = 6;
+  google.protobuf.Duration rtt = 7;
+  uint64 packets_in = 8;
+  uint64 packets_out = 9;
+  uint64 bytes_in = 10;
+  uint64 bytes_out = 11;
+  // Frames this link dropped: its packet or control lane was full
+  // (queue_full), its lane for WireGuard handshake messages and keepalives
+  // was (wg_control_queue_full), or CoDel dropped a packet that waited too
+  // long (queue_expired). The node's totals are the counters
+  // path.queue_full, path.wg_control_queue_full and path.queue_expired.
+  uint64 queue_full = 12;
+  uint64 wg_control_queue_full = 13;
+  uint64 queue_expired = 14;
+  // Moved into diag under the same names (reality's).
+  reserved 15, 16;
+  reserved "resent_share", "unsent_bound";
+  // The shortest round trip of its latest few seconds of samples, zero
+  // before one: tens of seconds old on an idle link. rtt is the probes'
+  // smoothed one, which a link busy both ways doesn't send.
+  google.protobuf.Duration min_rtt = 17;
+  // Its transport's verdict on it as the node last asked
+  // (docs/design/link-health.md): only a dialed link that carries the
+  // traffic is asked.
+  LinkHealth health = 18;
+  // Why it isn't healthy, as its transport says: "loss".
+  string health_reason = 19;
+  // What its transport shows of it, read for this status; each
+  // transport's keys are its own (reality's: its package doc). reality's:
+  // resent_share, the share of the bytes its outer connection sent that
+  // were resent over the latest window judged (a fraction, left out
+  // before one and where the OS gives no counters); unsent_bound, the
+  // most bytes its outer connection may hold not yet sent
+  // (TCP_NOTSENT_LOWAT) as set now, 0 for the kernel's own (a socket that
+  // refused the bound counts in path.unsent_bound_refused); records_out,
+  // the TLS records it wrote, and, with the option coalesce on,
+  // records_at_cap, those of them that reached the record cap.
+  map<string, string> diag = 20;
+}
+
+// A link's health, its transport's verdict.
+enum LinkHealth {
+  // Not asked: a link the neighbor dialed, or one that hasn't carried the
+  // traffic yet.
+  LINK_HEALTH_UNSPECIFIED = 0;
+  LINK_HEALTH_HEALTHY = 1;
+  // It works, worse than a fresh one may (health_reason says why).
+  LINK_HEALTH_DEGRADED = 2;
+  LINK_HEALTH_DOWN = 3;
+}
+
+// One WireGuard device's egress from the router; its counts are packets.
+message Egress {
+  string name = 1;
+  uint32 mtu = 2;
+  uint32 queued = 3;
+  uint64 routed = 4;
+  uint64 delivered = 5;
+  uint64 not_local = 6;
+  uint64 queue_full = 7;
+  uint64 too_large = 8;
+}
+
+message Skip {
+  string node_id = 1;
+  // "link", "endpoint", "inbound link", "route", "hop", "peer", or, without a
+  // node_id, a rule: "local rule 1".
+  string item = 2;
+  string reason = 3;
+}
+
+// One space's worker on a server.
+message Worker {
+  string space_id = 1;
+  bool ready = 2;
+  // Processes so far; more than one means it was restarted.
+  uint32 starts = 3;
+  google.protobuf.Timestamp ready_since = 4;
+  // When a restart after a crash is due.
+  google.protobuf.Timestamp restart_at = 5;
+  // Why the last process ended, a code: "spawn_failed", "not_ready",
+  // "unresponsive", "protocol_error", "killed", "exited". The service's
+  // log has the detail.
+  string last_exit = 6;
+}
+
+// One of a server's public listeners, without its address.
+message PublicListener {
+  string transport = 1;
+  uint64 routed = 2;
+  uint64 unauthenticated = 3;
+  uint64 no_space = 4;
+  uint64 streams_overloaded = 5;
+  // Peer links the transport refused to route.
+  uint32 rejected = 6;
+  // Connections the transport closed past its own bounds (reality's
+  // connections being decided or spliced): a flood, or splices pinned
+  // open.
+  uint64 streams_bound_closed = 7;
+  // Datagrams the kernel dropped before the node read them, mostly because
+  // the socket's buffer was full. A run of datagrams the kernel had joined
+  // counts as one, so more may be lost than this says. 0 where the OS doesn't
+  // say.
+  uint64 socket_drops = 8;
+}
