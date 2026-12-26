@@ -358,7 +358,8 @@ fn rotating(angles: &[f64], takes: f64, times: f32) -> Retained<CAKeyframeAnimat
 }
 
 fn spinning() -> Retained<CAKeyframeAnimation> {
-    rotating(&[0.0, 2.0 * PI], 0.9, f32::INFINITY)
+    // For a minute: then the eye says enough at rest.
+    rotating(&[0.0, 2.0 * PI], 0.9, 66.0)
 }
 
 fn turning() -> Retained<CAKeyframeAnimation> {

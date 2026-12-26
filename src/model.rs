@@ -12,6 +12,8 @@ use crate::service::{Action, Failure};
 const FIRST_ANSWER: Duration = Duration::from_secs(10);
 /// A kill switch on but not in place, which a retry may mend.
 const NOT_IN_PLACE_FOR: Duration = Duration::from_secs(10);
+/// From the end of a joining to the service's next start, as a member's.
+const BETWEEN_STARTS: Duration = Duration::from_secs(20);
 const NO_SERVER_FOR: Duration = Duration::from_secs(60);
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
@@ -74,7 +76,6 @@ pub enum Page {
     Joining {
         code: String,
         until: Option<SystemTime>,
-        stoppable: bool,
     },
 }
 
@@ -156,6 +157,8 @@ pub struct Model {
     pub link: Option<String>,
     join: Option<JoinProgress>,
     join_watched: bool,
+    /// When the service ended to come back in the space.
+    away_since: Option<SystemTime>,
 
     up_since: Option<SystemTime>,
     first_answer_due: bool,
@@ -179,6 +182,7 @@ impl Model {
             link: None,
             join: None,
             join_watched: false,
+            away_since: None,
             up_since: None,
             first_answer_due: false,
             silent_since: None,
@@ -199,6 +203,7 @@ impl Model {
         self.pending.retain(|(id, _)| id.is_some());
         match answer {
             Ok(status) => {
+                self.away_since = None;
                 let was_up = self.status().is_none_or(|s| s.tunnel() == Tunnel::Running);
                 if status.tunnel() != Tunnel::Running {
                     self.up_since = None;
@@ -217,6 +222,7 @@ impl Model {
                 (self.starting, self.service) = (true, Service::Looking);
                 return true;
             }
+            Err(Failure::Stopped) if self.starts_in_the_space(now) => {}
             // Why it doesn't start says more than that it is down.
             Err(Failure::Stopped)
                 if self.starting
@@ -224,6 +230,11 @@ impl Model {
             Err(failure) => self.service = Service::Failed(failure),
         }
         false
+    }
+
+    fn starts_in_the_space(&mut self, now: SystemTime) -> bool {
+        let joined = |j: &JoinProgress| matches!(j.state(), JoinState::Approved | JoinState::Joined);
+        self.join.as_ref().is_some_and(joined) && !lasted(*self.away_since.get_or_insert(now), now, BETWEEN_STARTS)
     }
 
     /// The end of the start that heard asked for.
@@ -378,7 +389,9 @@ impl Model {
 
     /// Whether there is a service that Quit ends.
     pub fn can_quit_service(&self) -> bool {
+        // One that doesn't answer is there, and Quit says so.
         self.status().is_some_and(|s| s.mode() == Mode::Device)
+            || matches!(self.service, Service::Failed(Failure::NotAnswering))
     }
 
     fn status(&self) -> Option<&Status> {
@@ -401,7 +414,10 @@ impl Model {
         match &self.service {
             Service::Looking => nothing(Eye::Busy, "Starting…".into()),
             Service::Failed(failure) => nothing(Eye::Shut, failure_text(failure)),
-            Service::Answers(status) if status.mode() == Mode::Server => nothing(Eye::Open, "Server".into()),
+            Service::Answers(status) if status.mode() == Mode::Server => {
+                let serves = status.tunnel() == Tunnel::Serving && !is_down(status);
+                nothing(if serves { Eye::Open } else { Eye::Shut }, "Server".into())
+            }
             Service::Answers(status) if status.mode() != Mode::Device => nothing(Eye::Shut, "Unknown state".into()),
             Service::Answers(status) if !in_space(status) => self.outside(status),
             Service::Answers(status) => self.inside(status),
@@ -428,13 +444,17 @@ impl Model {
             Page::Join { has_link: self.link.is_some() }
         } else {
             let until = join.until.and_then(|until| SystemTime::try_from(until).ok());
-            Page::Joining { code: join.code.clone(), until, stoppable: eye == Eye::Wait }
+            Page::Joining { code: join.code.clone(), until }
         };
         Look {
             eye,
             tint: Tint::Plain,
             title: title.into(),
-            says: if eye == Eye::Shut { says.into() } else { join.code },
+            // Not one joining's digits over another's form.
+            says: match page {
+                Page::Join { .. } => says.into(),
+                _ => join.code,
+            },
             failure: self.failure.clone(),
             lines: vec![],
             page,
@@ -445,7 +465,9 @@ impl Model {
         let lan = is_lan(status);
         let connecting = || (Eye::Busy, "Connecting…".to_owned());
         let asked = self.pending.iter().any(|(_, action)| *action == Action::Connect);
-        let worst = status.health.as_ref().filter(|h| h.level() == HealthLevel::Down).and_then(|h| h.problems.first());
+        // Without its split tunnel nothing gets out, which is only degraded to the service.
+        let blocked = |code: &&String| is_down(status) || *code == "split_tunnel_unavailable" && !lan;
+        let worst = status.health.as_ref().and_then(|h| h.problems.iter().find(blocked));
         let (eye, says) = match status.tunnel() {
             Tunnel::Stopped | Tunnel::Removed if asked => connecting(),
             Tunnel::Stopped => (Eye::Shut, "Not connected".into()),
@@ -553,6 +575,10 @@ fn has_problem(status: &Status, code: &str) -> bool {
     status.health.as_ref().is_some_and(|h| h.problems.iter().any(|p| p == code))
 }
 
+fn is_down(status: &Status) -> bool {
+    status.health.as_ref().is_some_and(|h| h.level() == HealthLevel::Down)
+}
+
 fn in_space(status: &Status) -> bool {
     status.mode() == Mode::Device && !has_problem(status, "no_space") && !has_problem(status, "joining")
 }
@@ -577,8 +603,14 @@ fn no_server(status: &Status) -> bool {
 
 /// The problems worth a line: those the rest of the look doesn't show.
 fn problems(status: &Status) -> Vec<String> {
-    let Some(health) = &status.health else { return vec![] };
+    let kill_switch = kill_switch(status);
+    let kill_switch_problem = saying(&format!("kill_switch_not_enforced:{}", kill_switch.error));
     let mut lines = vec![];
+    // The service doesn't call it a problem before it has tried.
+    if exposed(status) && kill_switch.on {
+        lines.push(kill_switch_problem.clone());
+    }
+    let Some(health) = &status.health else { return lines };
     for problem in &health.problems {
         match problem.as_str() {
             "stopped" | "starting" | "retrying" | "removed_from_space" | "no_link_up" | "neighbor_down" => {}
@@ -586,6 +618,7 @@ fn problems(status: &Status) -> Vec<String> {
             "transport_program_down" if !health.programs_down.is_empty() => {
                 lines.extend(health.programs_down.iter().map(|p| format!("{} doesn’t run", p.item)));
             }
+            "kill_switch_not_enforced" => lines.push(kill_switch_problem.clone()),
             _ => lines.push(saying(problem)),
         }
     }
@@ -620,6 +653,7 @@ fn saying(code: &str) -> String {
         "exit_no_handshake" => "The exit doesn’t answer",
         "fallback_only" => "Only for when the others fail",
         "ipv6_guard_not_enforced" | "ipv6_guard_unsupported" => "IPv6 may go around the tunnel",
+        "kill_switch_not_enforced" if detail == "remove_failed" => "Kill switch still in place",
         "kill_switch_not_enforced" => "Kill switch not in place",
         "kill_switch_unsupported" => "Kill switch not possible here",
         "membership_unknown" | "membership_check_failed" => "Group not checked",

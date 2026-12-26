@@ -1,13 +1,11 @@
 //! The app's client against the stand-in, never the real service.
 
-#[path = "../src/service.rs"]
-#[allow(dead_code)]
-mod service;
 mod standin;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
+use thinkpol_tray::service;
 
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 

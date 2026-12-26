@@ -49,11 +49,9 @@ pub fn items(look: &Look) -> Vec<Item> {
         Page::Nothing => {}
         Page::Space(controls) => space(controls, &mut items),
         Page::Join { .. } => items.extend([pick("Join…", Command::Window), Item::Separator]),
-        Page::Joining { stoppable, .. } => {
+        Page::Joining { .. } => {
             items.push(pick("Show code…", Command::Window));
-            if *stoppable {
-                items.push(pick("Stop joining", Command::StopJoin));
-            }
+            items.push(pick("Stop joining", Command::StopJoin));
             items.push(Item::Separator);
         }
     }

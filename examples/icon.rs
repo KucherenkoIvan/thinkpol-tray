@@ -1,21 +1,13 @@
 //! Draws the app's icon, for `make app`: cargo run --example icon -- FOLDER.iconset
 
-#[path = "../src/mac/eye.rs"]
-#[allow(dead_code)]
-mod eye;
-#[path = "../src/model.rs"]
-#[allow(dead_code)]
-mod model;
-#[path = "../src/service.rs"]
-#[allow(dead_code)]
-mod service;
-
 use objc2::AnyThread;
 use objc2::rc::Retained;
 use objc2_app_kit::{
     NSBitmapImageFileType, NSBitmapImageRep, NSColor, NSDeviceRGBColorSpace, NSGraphicsContext, NSImage,
 };
 use objc2_foundation::{NSDictionary, NSPoint, NSRect, NSSize};
+use thinkpol_tray::mac::eye;
+use thinkpol_tray::model;
 
 fn main() -> std::io::Result<()> {
     let folder = std::env::args().nth(1).expect("a folder's name");

@@ -1,17 +1,9 @@
 //! What the app shows and says for what the service answers.
 
-#[path = "../src/menu.rs"]
-#[allow(dead_code)]
-mod menu;
-#[path = "../src/model.rs"]
-#[allow(dead_code)]
-mod model;
-#[path = "../src/service.rs"]
-#[allow(dead_code)]
-mod service;
 mod standin;
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use thinkpol_tray::{menu, model, service};
 
 use menu::{Command, Item, items};
 use model::{Controls, Eye, Link, Look, Model, Motion, Notice, Page, Tint, clean, machine_name, motion};
@@ -87,7 +79,8 @@ fn every_scene_has_its_eye() {
 fn a_kill_switch_on_but_not_in_place_is_orange() {
     let mut status = connected();
     status.kill_switch.as_mut().unwrap().enforced = false;
-    assert_eq!(look(&status).tint, Tint::Orange);
+    let shown = look(&status);
+    assert_eq!((shown.tint, shown.lines), (Tint::Orange, vec!["Kill switch not in place".to_owned()]));
     status.kill_switch = None;
     assert_eq!(look(&status).tint, Tint::Orange);
     // In LAN there is none to be off, and red wins.
@@ -96,6 +89,50 @@ fn a_kill_switch_on_but_not_in_place_is_orange() {
     status.route_scope = RouteScope::All.into();
     silent(&mut status);
     assert_eq!(look(&status).tint, Tint::Red);
+}
+
+#[test]
+fn a_kill_switch_that_stays_after_it_was_turned_off_is_said_to() {
+    let mut status = connected();
+    *status.kill_switch.as_mut().unwrap() = api::KillSwitch { error: "remove_failed".into(), ..Default::default() };
+    status.health = Some(api::Health {
+        level: HealthLevel::Degraded.into(),
+        problems: vec!["kill_switch_not_enforced".into()],
+        ..Default::default()
+    });
+    assert_eq!(look(&status).lines, ["Kill switch still in place"]);
+}
+
+#[test]
+fn a_split_tunnel_the_space_cant_do_is_never_open() {
+    let mut status = connected();
+    status.health = Some(api::Health {
+        level: HealthLevel::Degraded.into(),
+        problems: vec!["dns_not_protected".into(), "split_tunnel_unavailable".into()],
+        ..Default::default()
+    });
+    let look = look(&status);
+    assert_eq!((look.eye, look.says.as_str()), (Eye::Alarm, "The space can’t do this split tunnel"));
+    assert_eq!(look.lines, ["DNS may go around the tunnel"]);
+}
+
+#[test]
+fn a_joined_machine_waits_for_the_service_to_start_in_the_space() {
+    let mut model = hearing(&no_space());
+    model.joining(progress(JoinState::Approved));
+    model.heard(Err(Failure::Stopped), at(1));
+    model.heard(Err(Failure::Stopped), at(3));
+    assert_eq!((model.look().eye, model.look().title.as_str()), (Eye::Busy, "Approved"));
+    model.heard(Err(Failure::Stopped), at(30));
+    assert_eq!(model.look().says, "Not running");
+}
+
+#[test]
+fn a_servers_eye_is_open_only_while_it_serves() {
+    let mut status = scene("server").unwrap().status;
+    assert_eq!(look(&status).eye, Eye::Open);
+    status.health = Some(api::Health { level: HealthLevel::Down.into(), ..Default::default() });
+    assert_eq!(look(&status).eye, Eye::Shut);
 }
 
 #[test]
@@ -302,10 +339,9 @@ fn a_link_opens_the_form_and_the_joining_goes_to_its_end() {
     assert_eq!(model.join_moved(progress(JoinState::Waiting)), None);
     let look = model.look();
     assert_eq!((look.title.as_str(), look.says.as_str()), ("Waiting for approval", "417 702"));
-    assert!(matches!(look.page, Page::Joining { stoppable: true, .. }));
+    assert!(matches!(look.page, Page::Joining { .. }));
 
     assert_eq!(model.join_moved(progress(JoinState::Approved)), Some(Notice::Approved));
-    assert!(matches!(model.look().page, Page::Joining { stoppable: false, .. }));
     assert_eq!(model.join_moved(progress(JoinState::Joined)), None);
     model.join_unfollowed();
     // Until the status has the space.
@@ -323,6 +359,10 @@ fn an_opened_link_is_joined_whole() {
     model.link_opened(link.clone());
     // The form has no field for it then.
     assert_eq!(model.join_request(form("")), form(&link));
+    // An earlier joining's digits aren't this one's.
+    model.joining(api::JoinProgress { code: "417 702".into(), ..progress(JoinState::Waiting) });
+    model.link_opened(link);
+    assert_eq!(model.look().says, "");
 }
 
 #[test]
@@ -395,6 +435,9 @@ fn quitting_asks_by_what_it_ends() {
     assert_eq!(question(&off), Some(other));
     assert_eq!(question(&no_space()), None);
     assert!(hearing(&no_space()).can_quit_service());
+    let mut hung = hearing(&connected());
+    hung.heard(Err(Failure::NotAnswering), at(1));
+    assert!(hung.can_quit_service());
     // A server isn't the app's to end, nor is one that isn't there.
     assert!(!hearing(&scene("server").unwrap().status).can_quit_service());
     assert_eq!((Model::new(None).quit_question(), Model::new(None).can_quit_service()), (None, false));

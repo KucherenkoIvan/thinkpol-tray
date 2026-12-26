@@ -4,9 +4,6 @@
 //! scene's name, `approve`, `problem CODE`, `healthy`, `refuse CODE`,
 //! `accept`. It prints the calls it takes.
 
-#[path = "../src/service.rs"]
-#[allow(dead_code)]
-mod service;
 #[path = "../tests/standin/mod.rs"]
 mod standin;
 
@@ -14,6 +11,7 @@ use std::io::BufRead;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
+use thinkpol_tray::service;
 
 use service::api::JoinState;
 use standin::scenes::{SCENES, scene};

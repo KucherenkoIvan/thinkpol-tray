@@ -3,7 +3,7 @@
 
 mod bar;
 mod controls;
-mod eye;
+pub mod eye;
 mod notify;
 #[cfg(debug_assertions)]
 mod shot;
@@ -95,8 +95,7 @@ define_class!(
         /// The app was opened again: by its icon in Finder, say.
         #[unsafe(method(applicationShouldHandleReopen:hasVisibleWindows:))]
         fn reopened(&self, _: &NSApplication, _: bool) -> bool {
-            self.ivars().model.borrow_mut().opened();
-            self.open_window();
+            self.reopen();
             false
         }
 
@@ -134,15 +133,21 @@ fn on_main(then: impl FnOnce(&App) + Send + 'static) {
 }
 
 impl App {
+    /// Opens the window, and starts a service that is down.
+    fn reopen(&self) {
+        self.ivars().model.borrow_mut().opened();
+        self.open_window();
+    }
+
     fn link_opened(&self, link: String) {
         self.ivars().model.borrow_mut().link_opened(link);
-        self.open_window();
+        self.reopen();
     }
 
     fn command(&self, command: Command) {
         match command {
             Command::Act(action) => self.act(action),
-            Command::Window => self.open_window(),
+            Command::Window => self.reopen(),
             Command::StopJoin => self.stop_join(),
             Command::Hide => self.end(),
             Command::Quit => self.quit(),
@@ -228,7 +233,7 @@ impl App {
         self.ivars().calls.spawn(async move {
             let result = service::quit(&socket).await;
             on_main(move |app| match result {
-                Ok(()) => app.end(),
+                Ok(()) | Err(Failure::Stopped) => app.end(),
                 Err(failure) => {
                     app.ivars().model.borrow_mut().quit_failed(&failure);
                     app.render(None);

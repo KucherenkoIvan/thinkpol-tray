@@ -1,12 +1,4 @@
-//! The thinkpol app: the service's state in the menu bar, its settings in one
-//! window.
-
-mod mac;
-mod menu;
-mod model;
-mod service;
-
-use mac::Options;
+use thinkpol_tray::mac::{self, Options};
 
 const USAGE: &str = "usage: thinkpol-tray [--socket PATH] [--start-socket PATH]";
 

@@ -109,7 +109,7 @@ enum Shape {
     Nothing,
     Space { exits: Vec<String>, other_exit: Option<String>, relays: Vec<Relay> },
     Join { has_link: bool },
-    Joining { stoppable: bool },
+    Joining,
 }
 
 impl Shape {
@@ -125,7 +125,7 @@ impl Shape {
                 }
             }
             Page::Join { has_link } => Shape::Join { has_link: *has_link },
-            Page::Joining { stoppable, .. } => Shape::Joining { stoppable: *stoppable },
+            Page::Joining { .. } => Shape::Joining,
         }
     }
 }
@@ -429,7 +429,7 @@ impl Window {
                 (Some(self.head(Some(&on))), PageViews::Space(self.space(on, controls)))
             }
             Page::Join { has_link } => (None, PageViews::Join(self.join_form(!has_link))),
-            Page::Joining { stoppable, .. } => (None, PageViews::Joining(self.joining(*stoppable))),
+            Page::Joining { .. } => (None, PageViews::Joining(self.joining())),
         };
         // Under the head, over the rest.
         column.insertArrangedSubview_atIndex(&lines, head.is_some().into());
@@ -581,7 +581,7 @@ impl Window {
         form
     }
 
-    fn joining(&self, stoppable: bool) -> JoiningViews {
+    fn joining(&self) -> JoiningViews {
         let mtm = self.mtm();
         let views = JoiningViews { code: label("", mtm), until: label("", mtm) };
         let semibold = unsafe { NSFontWeightSemibold };
@@ -600,7 +600,6 @@ impl Window {
         let close = button("Close", self, sel!(closeWindow:), mtm);
         close.setKeyEquivalent(ns_string!("\r"));
         let stop = button("Stop joining", self, sel!(stopJoining:), mtm);
-        stop.setHidden(!stoppable);
         self.add_foot(&[&stop, &spacer(mtm), &close]);
         views
     }
@@ -648,6 +647,10 @@ impl Window {
         unsafe {
             field.setTarget(Some(self));
             field.setAction(Some(sel!(addAddress:)));
+        }
+        // Return adds; leaving the field doesn't.
+        if let Some(cell) = field.cell() {
+            cell.setSendsActionOnEndEditing(false);
         }
         let add = button("Add", self, sel!(addAddress:), mtm);
         let done = button("Done", self, sel!(closeAddresses:), mtm);
