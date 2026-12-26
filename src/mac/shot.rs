@@ -11,7 +11,7 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Bool, Imp, Sel};
 use objc2::{AnyThread, ClassType, DefinedClass, MainThreadOnly};
 use objc2_app_kit::{
-    NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSBitmapImageFileType,
+    NSAppearance, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSApplication, NSBitmapImageFileType,
     NSBitmapImageRep, NSColor, NSCompositingOperation, NSDeviceRGBColorSpace, NSGraphicsContext, NSImage, NSRectFill,
     NSRectFillUsingOperation, NSView, NSWindow,
 };
@@ -66,28 +66,30 @@ impl Shot {
             pause(1000);
         }
         app.with_look(crate::menu::items).iter().for_each(|item| println!("{item:?}"));
-        let alert = (self.of == "quit").then(|| {
-            let question = app.ivars().model.borrow().quit_question().unwrap_or("(asks nothing)");
-            quit_alert(question, app.mtm())
-        });
-        let window = match &alert {
-            Some(alert) => {
-                alert.layout();
-                alert.window()
-            }
-            None => app.ivars().window.borrow().as_ref().expect("opened at the start").on_screen(),
-        };
         for (dark, suffix) in [(false, "light"), (true, "dark")] {
             let name = unsafe { if dark { NSAppearanceNameDarkAqua } else { NSAppearanceNameAqua } };
             let look = NSAppearance::appearanceNamed(name).expect("the system's own");
-            window.setAppearance(Some(&look));
+            NSApplication::sharedApplication(app.mtm()).setAppearance(Some(&look));
+            let alert = (self.of == "quit").then(|| {
+                let question = app.ivars().model.borrow().quit_question().unwrap_or("(asks nothing)");
+                quit_alert(question, app.mtm())
+            });
+            let window = match &alert {
+                Some(alert) => {
+                    alert.layout();
+                    alert.window()
+                }
+                None => app.ivars().window.borrow().as_ref().expect("opened at the start").on_screen(),
+            };
             pause(400);
             let file = |what: &str| {
                 let name = self.path.file_name().unwrap_or_default().display();
                 self.path.with_file_name(format!("{name}{what}-{suffix}.png"))
             };
-            let view = window.contentView().and_then(|view| unsafe { view.superview() });
-            let picture = view_picture(&view.expect("a window has a frame"));
+            let content = window.contentView().expect("a window has content");
+            // An alert's frame is of glass, which a picture can't show.
+            let frame = if alert.is_some() { None } else { unsafe { content.superview() } };
+            let picture = view_picture(&frame.unwrap_or(content));
             look.performAsCurrentDrawingAppearance(&RcBlock::new(|| put_on_ground(&picture)));
             save(&picture, &file(""));
             let icon = app.with_look(Bar::picture);
@@ -104,7 +106,6 @@ fn view_picture(view: &NSView) -> Retained<NSBitmapImageRep> {
     picture
 }
 
-/// An alert is of glass, which a picture has nothing behind.
 fn put_on_ground(picture: &NSBitmapImageRep) {
     NSGraphicsContext::saveGraphicsState_class();
     NSGraphicsContext::setCurrentContext(NSGraphicsContext::graphicsContextWithBitmapImageRep(picture).as_deref());
