@@ -182,7 +182,8 @@ impl App {
         self.show_refusal();
     }
 
-    fn join(&self, request: api::JoinRequest) {
+    fn join(&self, form: api::JoinRequest) {
+        let request = self.ivars().model.borrow().join_request(form);
         let socket = self.ivars().options.socket.clone();
         self.ivars().calls.spawn(async move {
             let result = service::join(&socket, request).await;

@@ -3,7 +3,9 @@
 
 use std::time::{Duration, SystemTime};
 
-use crate::service::api::{self, AddressRule, HealthLevel, JoinProgress, JoinState, Mode, RouteScope, Status, Tunnel};
+use crate::service::api::{
+    self, AddressRule, HealthLevel, JoinProgress, JoinRequest, JoinState, Mode, RouteScope, Status, Tunnel,
+};
 use crate::service::{Action, Failure};
 
 /// A tunnel just up has this long until a missing answer counts.
@@ -284,6 +286,11 @@ impl Model {
         }
     }
 
+    /// The form's request with the opened link, which the form doesn't show.
+    pub fn join_request(&self, form: JoinRequest) -> JoinRequest {
+        JoinRequest { link: self.link.clone().unwrap_or(form.link), ..form }
+    }
+
     /// The service took the link.
     pub fn joining(&mut self, progress: JoinProgress) {
         (self.link, self.failure) = (None, None);
@@ -394,7 +401,8 @@ impl Model {
         match &self.service {
             Service::Looking => nothing(Eye::Busy, "Starting…".into()),
             Service::Failed(failure) => nothing(Eye::Shut, failure_text(failure)),
-            Service::Answers(status) if status.mode() != Mode::Device => nothing(Eye::Open, "Server".into()),
+            Service::Answers(status) if status.mode() == Mode::Server => nothing(Eye::Open, "Server".into()),
+            Service::Answers(status) if status.mode() != Mode::Device => nothing(Eye::Shut, "Unknown state".into()),
             Service::Answers(status) if !in_space(status) => self.outside(status),
             Service::Answers(status) => self.inside(status),
         }

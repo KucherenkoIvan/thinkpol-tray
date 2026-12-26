@@ -315,6 +315,23 @@ fn a_link_opens_the_form_and_the_joining_goes_to_its_end() {
 }
 
 #[test]
+fn an_opened_link_is_joined_whole() {
+    let link = format!("thinkpol://join/{}", "x".repeat(300));
+    let form = |link: &str| api::JoinRequest { link: link.into(), name: "olya-laptop".into(), ..Default::default() };
+    let mut model = hearing(&no_space());
+    assert_eq!(model.join_request(form("typed")), form("typed"));
+    model.link_opened(link.clone());
+    // The form has no field for it then.
+    assert_eq!(model.join_request(form("")), form(&link));
+}
+
+#[test]
+fn an_empty_status_is_nothing_to_rely_on() {
+    let look = look(&Status::default());
+    assert_eq!((look.eye, look.page), (Eye::Shut, Page::Nothing));
+}
+
+#[test]
 fn a_joining_that_fails_says_how_and_asks_for_another_link() {
     for (state, notice) in [
         (JoinState::Declined, Notice::Declined),
