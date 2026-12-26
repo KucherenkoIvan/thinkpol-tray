@@ -8,8 +8,9 @@ use objc2::runtime::{AnyObject, Sel};
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
     NSBackingStoreType, NSBox, NSBoxType, NSButton, NSColor, NSControlStateValueOff, NSControlStateValueOn, NSFont,
-    NSLayoutAttribute, NSLayoutConstraintOrientation, NSLineBreakMode, NSMenuItem, NSPopUpButton, NSScrollView, NSStackView,
-    NSSwitch, NSTextField, NSTitlePosition, NSTitlebarSeparatorStyle, NSUserInterfaceLayoutOrientation, NSView, NSWindow, NSWindowStyleMask,
+    NSLayoutAttribute, NSLayoutConstraintOrientation, NSLineBreakMode, NSMenuItem, NSPopUpButton, NSScrollView,
+    NSStackView, NSSwitch, NSTextField, NSTitlePosition, NSTitlebarSeparatorStyle, NSUserInterfaceLayoutOrientation,
+    NSView, NSWindow, NSWindowStyleMask,
 };
 use objc2_foundation::{NSArray, NSDate, NSDateFormatter, NSEdgeInsets, NSPoint, NSRect, NSSize, NSString, ns_string};
 
@@ -70,7 +71,8 @@ pub fn insets(top: f64, left: f64, bottom: f64, right: f64) -> NSEdgeInsets {
 pub fn fill_width(column: &NSStackView, view: &NSView, inset: f64) {
     let edges = column.edgeInsets();
     let leading = view.leadingAnchor().constraintEqualToAnchor_constant(&column.leadingAnchor(), edges.left + inset);
-    let trailing = view.trailingAnchor().constraintEqualToAnchor_constant(&column.trailingAnchor(), -edges.right - inset);
+    let trailing =
+        view.trailingAnchor().constraintEqualToAnchor_constant(&column.trailingAnchor(), -edges.right - inset);
     leading.setActive(true);
     trailing.setActive(true);
 }

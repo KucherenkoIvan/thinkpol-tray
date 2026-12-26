@@ -505,7 +505,9 @@ fn relay(status: &Status, relay: &api::Relay, shows_link: bool) -> Relay {
             let transport = active.map(|l| l.transport.clone()).unwrap_or_default();
             let rtt = neighbor.rtt.and_then(|rtt| Duration::try_from(rtt).ok()).filter(|rtt| !rtt.is_zero());
             let delay = rtt.map(|rtt| format!("{} ms", rtt.as_millis().max(1)));
-            Link::Up([Some(transport).filter(|t| !t.is_empty()), delay].into_iter().flatten().collect::<Vec<_>>().join(", "))
+            Link::Up(
+                [Some(transport).filter(|t| !t.is_empty()), delay].into_iter().flatten().collect::<Vec<_>>().join(", "),
+            )
         }
         _ => Link::Down,
     };
@@ -575,7 +577,7 @@ fn failure_text(failure: &Failure) -> String {
         Failure::NotInstalled => "Not installed".into(),
         Failure::Stopped => "Not running".into(),
         Failure::NotStarting(why) if why.is_empty() => "Not starting".into(),
-        Failure::NotStarting(why) => format!("Not starting: {}", saying(why)),
+        Failure::NotStarting(why) => format!("Not starting: {why}"),
         Failure::NotInGroup => "Not in the thinkpol group".into(),
         Failure::NotAnswering => "Not answering".into(),
         Failure::Refused(code) => saying(code),
@@ -635,9 +637,7 @@ fn saying(code: &str) -> String {
 /// characters, and none that hide or turn others around, which could make a
 /// line read as another; short enough for a line.
 pub fn clean(text: &str) -> String {
-    let hidden = |c| {
-        matches!(c, '\u{ad}' | '\u{61c}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
-    };
+    let hidden = |c| matches!(c, '\u{ad}' | '\u{61c}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}');
     text.chars().filter(|&c| !c.is_control() && !hidden(c)).take(100).collect()
 }
 

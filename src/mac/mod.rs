@@ -235,6 +235,8 @@ impl App {
     }
 
     fn end(&self) {
+        // The system doesn't end an app with a sheet open.
+        self.close_window();
         NSApplication::sharedApplication(self.mtm()).terminate(None);
     }
 

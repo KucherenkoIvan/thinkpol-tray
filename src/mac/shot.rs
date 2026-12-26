@@ -5,8 +5,8 @@
 use std::path::{Path, PathBuf};
 
 use block2::RcBlock;
-use objc2::rc::Retained;
 use objc2::ffi::class_replaceMethod;
+use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Bool, Imp, Sel};
 use objc2::{AnyThread, ClassType, DefinedClass, MainThreadOnly};
 use objc2_app_kit::{

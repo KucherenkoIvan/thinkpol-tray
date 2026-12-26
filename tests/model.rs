@@ -1,0 +1,431 @@
+//! What the app shows and says for what the service answers.
+
+#[path = "../src/menu.rs"]
+#[allow(dead_code)]
+mod menu;
+#[path = "../src/model.rs"]
+#[allow(dead_code)]
+mod model;
+#[path = "../src/service.rs"]
+#[allow(dead_code)]
+mod service;
+mod standin;
+
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use menu::{Command, Item, items};
+use model::{Controls, Eye, Link, Look, Model, Motion, Notice, Page, Tint, clean, machine_name, motion};
+use service::api::{self, HealthLevel, JoinState, RouteScope, Status, Tunnel};
+use service::{Action, Failure};
+use standin::scenes::{SCENES, connected, no_space, scene, silent};
+
+/// Seconds after some moment.
+fn at(seconds: u64) -> SystemTime {
+    UNIX_EPOCH + Duration::from_secs(1_000_000_000 + seconds)
+}
+
+fn hearing(status: &Status) -> Model {
+    let mut model = Model::new(Some(at(0)));
+    model.heard(Ok(status.clone()), at(0));
+    model
+}
+
+fn look(status: &Status) -> Look {
+    hearing(status).look()
+}
+
+fn controls(look: &Look) -> &Controls {
+    match &look.page {
+        Page::Space(controls) => controls,
+        other => panic!("no controls, but {other:?}"),
+    }
+}
+
+fn progress(state: JoinState) -> api::JoinProgress {
+    api::JoinProgress { state: state.into(), code: "417 702".into(), until: None }
+}
+
+#[test]
+fn every_scene_has_its_eye() {
+    use Eye::*;
+    use Tint::*;
+    let eyes = [
+        ("connected", Open, Plain),
+        ("disconnected", Shut, Plain),
+        ("connecting", Busy, Plain),
+        ("no server answers", Alarm, Red),
+        ("lan", Open, Plain),
+        ("kill switch off", Open, Orange),
+        ("no space", Shut, Plain),
+        ("reaching", Wait, Plain),
+        ("waiting", Wait, Plain),
+        ("approved", Busy, Plain),
+        ("declined", Shut, Plain),
+        ("used", Shut, Plain),
+        ("ended", Shut, Plain),
+        ("problems", Open, Plain),
+        ("exit silent", Alarm, Red),
+        ("no exit", Open, Plain),
+        ("retrying", Alarm, Red),
+        ("removed", Shut, Plain),
+        ("server", Open, Plain),
+    ];
+    // The one left out isn't a status.
+    assert_eq!(eyes.len(), SCENES.len() - 1);
+    for (name, eye, tint) in eyes {
+        let state = scene(name).unwrap();
+        let mut model = hearing(&state.status);
+        if let Some(join) = state.join {
+            model.joining(join);
+        }
+        assert_eq!((model.look().eye, model.look().tint), (eye, tint), "{name}");
+    }
+}
+
+#[test]
+fn a_kill_switch_on_but_not_in_place_is_orange() {
+    let mut status = connected();
+    status.kill_switch.as_mut().unwrap().enforced = false;
+    assert_eq!(look(&status).tint, Tint::Orange);
+    status.kill_switch = None;
+    assert_eq!(look(&status).tint, Tint::Orange);
+    // In LAN there is none to be off, and red wins.
+    status.route_scope = RouteScope::Overlay.into();
+    assert_eq!(look(&status).tint, Tint::Plain);
+    status.route_scope = RouteScope::All.into();
+    silent(&mut status);
+    assert_eq!(look(&status).tint, Tint::Red);
+}
+
+#[test]
+fn up_but_down_for_the_service_is_never_open() {
+    let mut status = connected();
+    for problem in ["route_table_not_enforced", "exit_no_handshake", "something_new"] {
+        let health =
+            api::Health { level: HealthLevel::Down.into(), problems: vec![problem.into()], ..Default::default() };
+        status.health = Some(health);
+        let look = look(&status);
+        assert_eq!(look.eye, Eye::Alarm, "{problem}");
+        assert!(!look.says.starts_with("Internet") && look.lines.is_empty(), "{look:?}");
+    }
+}
+
+#[test]
+fn a_tunnel_just_up_connects_until_a_server_had_its_time_to_answer() {
+    let mut silence = connected();
+    silent(&mut silence);
+    let starting = Status { tunnel: Tunnel::Starting.into(), ..connected() };
+
+    let mut model = hearing(&starting);
+    model.heard(Ok(silence.clone()), at(1));
+    assert_eq!(model.look().eye, Eye::Busy);
+    model.heard(Ok(silence.clone()), at(12));
+    assert_eq!(model.look().eye, Eye::Alarm);
+    // One that was up when the app was opened, or answered before, had it.
+    assert_eq!(look(&silence).eye, Eye::Alarm);
+    let mut model = hearing(&connected());
+    model.heard(Ok(silence), at(1));
+    assert_eq!(model.look().eye, Eye::Alarm);
+}
+
+#[test]
+fn a_click_shows_until_the_answer_and_a_refused_one_goes_back() {
+    let mut model = hearing(&connected());
+    let id = model.begin(Action::KillSwitch(false));
+    assert!(!controls(&model.look()).kill_switch);
+    // The colour is only what the service says.
+    assert_eq!(model.look().tint, Tint::Plain);
+    // An older status in between doesn't flip it.
+    model.heard(Ok(connected()), at(1));
+    assert!(!controls(&model.look()).kill_switch);
+
+    model.done(id, Err(Failure::Refused("kill_switch_not_enforced:apply_failed".into())), at(2));
+    let look = model.look();
+    assert!(controls(&look).kill_switch);
+    assert_eq!(look.failure.as_deref(), Some("Kill switch not in place"));
+
+    let mut off = connected();
+    off.kill_switch.as_mut().unwrap().on = false;
+    let id = model.begin(Action::KillSwitch(false));
+    assert_eq!(model.look().failure, None);
+    model.done(id, Ok(off), at(3));
+    assert!(!controls(&model.look()).kill_switch);
+    assert_eq!(model.look().tint, Tint::Orange);
+}
+
+#[test]
+fn links_show_how_they_do_only_while_connected() {
+    let links = |status: &Status| controls(&look(status)).relays.iter().map(|r| r.link.clone()).collect::<Vec<_>>();
+    let mut status = connected();
+    status.data_plane.as_mut().unwrap().neighbors[1].up = false;
+    assert_eq!(links(&status), [Link::Up("reality, 14 ms".into()), Link::Down]);
+    status.data_plane.as_mut().unwrap().neighbors[0].rtt = None;
+    status.data_plane.as_mut().unwrap().neighbors.pop();
+    assert_eq!(links(&status), [Link::Up("reality".into()), Link::Down]);
+    status.tunnel = Tunnel::Stopped.into();
+    assert_eq!(links(&status), [Link::Off, Link::Off]);
+}
+
+#[test]
+fn opening_starts_a_service_that_is_down_once() {
+    let mut model = Model::new(None);
+    assert!(model.heard(Err(Failure::Stopped), at(0)));
+    assert_eq!(model.look().says, "Starting…");
+    assert!(!model.heard(Err(Failure::Stopped), at(2)));
+    assert_eq!(model.look().says, "Starting…");
+    model.started(Err(Failure::NotStarting("bad config".into())));
+    assert!(!model.heard(Err(Failure::Stopped), at(4)));
+    assert_eq!(model.look().says, "Not starting: bad config");
+    assert_eq!(model.look().page, Page::Nothing);
+
+    model.opened();
+    assert!(model.heard(Err(Failure::Stopped), at(6)));
+    model.started(Ok(()));
+    model.heard(Ok(connected()), at(7));
+    // One that ends later was ended by someone.
+    assert!(!model.heard(Err(Failure::Stopped), at(9)));
+    assert_eq!(model.look().says, "Not running");
+    assert_eq!(model.look().eye, Eye::Shut);
+}
+
+#[test]
+fn what_the_app_cant_use_is_told_apart() {
+    let says = |failure| {
+        let mut model = Model::new(None);
+        model.heard(Err(failure), at(0));
+        model.look().says
+    };
+    let all = [
+        says(Failure::NotInstalled),
+        says(Failure::NotInGroup),
+        says(Failure::NotStarting(String::new())),
+        says(Failure::NotAnswering),
+    ];
+    for (i, text) in all.iter().enumerate() {
+        assert!(!text.is_empty() && !all[..i].contains(text), "{all:?}");
+    }
+}
+
+#[test]
+fn the_member_hears_of_the_kill_switch_when_it_goes_off_and_daily() {
+    const DAY: u64 = 24 * 60 * 60;
+    let mut off = connected();
+    off.kill_switch.as_mut().unwrap().on = false;
+    let mut model = Model::new(None);
+    let mut hear = |status: &Status, seconds| {
+        model.heard(Ok(status.clone()), at(seconds));
+        model.notices(at(seconds))
+    };
+    assert_eq!(hear(&connected(), 0), []);
+    assert_eq!(hear(&off, 1), [Notice::KillSwitchOff]);
+    assert_eq!(hear(&off, 2), []);
+    assert_eq!(hear(&off, DAY), []);
+    assert_eq!(hear(&off, DAY + 1), [Notice::KillSwitchOff]);
+    assert_eq!(hear(&off, DAY + 2), []);
+    // Back on and off again is news, a mode without one isn't.
+    assert_eq!(hear(&connected(), DAY + 3), []);
+    assert_eq!(hear(&off, DAY + 4), [Notice::KillSwitchOff]);
+    let lan = Status { route_scope: RouteScope::Overlay.into(), ..off.clone() };
+    assert_eq!(hear(&lan, 3 * DAY), []);
+}
+
+#[test]
+fn an_app_opened_again_keeps_to_once_a_day() {
+    let mut off = connected();
+    off.kill_switch.as_mut().unwrap().on = false;
+    let notices = |told| {
+        let mut model = Model::new(told);
+        model.heard(Ok(off.clone()), at(100_000));
+        (model.notices(at(100_000)), model.kill_switch_told)
+    };
+    assert_eq!(notices(Some(at(99_000))), (vec![], Some(at(99_000))));
+    assert_eq!(notices(Some(at(0))), (vec![Notice::KillSwitchOff], Some(at(100_000))));
+    assert_eq!(notices(None), (vec![Notice::KillSwitchOff], Some(at(100_000))));
+}
+
+#[test]
+fn a_kill_switch_a_retry_puts_in_place_is_no_news() {
+    let mut loose = connected();
+    loose.kill_switch.as_mut().unwrap().enforced = false;
+    let mut model = hearing(&connected());
+    model.notices(at(0));
+    let mut hear = |status: &Status, seconds| {
+        model.heard(Ok(status.clone()), at(seconds));
+        model.notices(at(seconds))
+    };
+    assert_eq!(hear(&loose, 1), []);
+    assert_eq!(hear(&connected(), 5), []);
+    assert_eq!(hear(&loose, 6), []);
+    assert_eq!(hear(&loose, 16), [Notice::KillSwitchOff]);
+}
+
+#[test]
+fn a_silence_that_lasts_is_told_once() {
+    let mut silence = connected();
+    silent(&mut silence);
+    let mut model = hearing(&connected());
+    let mut hear = |status: &Status, seconds| {
+        model.heard(Ok(status.clone()), at(seconds));
+        model.notices(at(seconds))
+    };
+    assert_eq!(hear(&silence, 1), []);
+    assert_eq!(hear(&silence, 60), []);
+    assert_eq!(hear(&silence, 61), [Notice::NoServer]);
+    assert_eq!(hear(&silence, 500), []);
+    assert_eq!(hear(&connected(), 501), []);
+    assert_eq!(hear(&silence, 502), []);
+    assert_eq!(hear(&silence, 562), [Notice::NoServer]);
+}
+
+#[test]
+fn a_link_opens_the_form_and_the_joining_goes_to_its_end() {
+    let mut joining = no_space();
+    joining.health.as_mut().unwrap().problems = vec!["joining".into()];
+
+    let mut model = hearing(&no_space());
+    assert_eq!(model.look().page, Page::Join { has_link: false });
+    model.link_opened("thinkpol://join/x".into());
+    assert_eq!(model.look().page, Page::Join { has_link: true });
+    assert!(!model.follow_join());
+
+    model.joining(progress(JoinState::Connecting));
+    assert!(model.follow_join() && !model.follow_join());
+    model.heard(Ok(joining), at(1));
+    assert_eq!(model.join_moved(progress(JoinState::Waiting)), None);
+    let look = model.look();
+    assert_eq!((look.title.as_str(), look.says.as_str()), ("Waiting for approval", "417 702"));
+    assert!(matches!(look.page, Page::Joining { stoppable: true, .. }));
+
+    assert_eq!(model.join_moved(progress(JoinState::Approved)), Some(Notice::Approved));
+    assert!(matches!(model.look().page, Page::Joining { stoppable: false, .. }));
+    assert_eq!(model.join_moved(progress(JoinState::Joined)), None);
+    model.join_unfollowed();
+    // Until the status has the space.
+    assert_eq!(model.look().eye, Eye::Busy);
+    model.heard(Ok(connected()), at(2));
+    assert_eq!(model.look().says, "Internet through relay-home");
+}
+
+#[test]
+fn a_joining_that_fails_says_how_and_asks_for_another_link() {
+    for (state, notice) in [
+        (JoinState::Declined, Notice::Declined),
+        (JoinState::Used, Notice::LinkUsed),
+        (JoinState::Ended, Notice::LinkEnded),
+    ] {
+        let mut model = hearing(&no_space());
+        model.joining(progress(JoinState::Waiting));
+        assert!(model.follow_join());
+        assert_eq!(model.join_moved(progress(state)), Some(notice));
+        model.join_unfollowed();
+        assert_eq!(model.look().says, notice.text());
+        assert_eq!(model.look().page, Page::Join { has_link: false });
+        assert!(!model.follow_join());
+        model.window_closed();
+        assert_eq!(model.look().says, "");
+    }
+}
+
+#[test]
+fn a_joining_given_up_elsewhere_is_forgotten() {
+    let mut model = hearing(&no_space());
+    model.joining(progress(JoinState::Waiting));
+    assert!(model.follow_join());
+    model.join_unfollowed();
+    assert_eq!(model.look().eye, Eye::Shut);
+
+    // But not while the service is only away.
+    model.joining(progress(JoinState::Waiting));
+    assert!(model.follow_join());
+    model.heard(Err(Failure::Stopped), at(1));
+    model.join_unfollowed();
+    model.heard(Ok(no_space()), at(2));
+    assert!(model.follow_join());
+}
+
+#[test]
+fn a_machine_in_a_space_refuses_a_link() {
+    // Whether the link or the status comes first.
+    let mut open = hearing(&connected());
+    open.link_opened("thinkpol://join/x".into());
+    let mut opened_by_it = Model::new(None);
+    opened_by_it.link_opened("thinkpol://join/x".into());
+    opened_by_it.heard(Ok(connected()), at(0));
+    for model in [open, opened_by_it] {
+        assert_eq!(model.look().failure.as_deref(), Some("Already in a space"));
+        assert_eq!(model.link, None);
+    }
+}
+
+#[test]
+fn quitting_asks_by_what_it_ends() {
+    let question = |status: &Status| hearing(status).quit_question();
+    let on = question(&connected()).unwrap();
+    assert!(on.contains("kill switch"));
+    let lan = Status { route_scope: RouteScope::Overlay.into(), ..connected() };
+    let other = question(&lan).unwrap();
+    assert!(!other.contains("kill switch"));
+    let mut off = connected();
+    off.kill_switch.as_mut().unwrap().on = false;
+    assert_eq!(question(&off), Some(other));
+    assert_eq!(question(&no_space()), None);
+    assert!(hearing(&no_space()).can_quit_service());
+    // A server isn't the app's to end, nor is one that isn't there.
+    assert!(!hearing(&scene("server").unwrap().status).can_quit_service());
+    assert_eq!((Model::new(None).quit_question(), Model::new(None).can_quit_service()), (None, false));
+}
+
+#[test]
+fn only_a_change_moves_the_eye() {
+    use Eye::*;
+    use Tint::*;
+    for (was, now, moves) in [
+        ((Open, Plain), (Open, Plain), None),
+        ((Busy, Plain), (Open, Plain), Some(Motion::Waves)),
+        ((Open, Plain), (Alarm, Red), Some(Motion::Waves)),
+        ((Open, Plain), (Open, Orange), Some(Motion::Waves)),
+        ((Open, Plain), (Shut, Plain), Some(Motion::Cross)),
+        ((Shut, Plain), (Shut, Orange), Some(Motion::Waves)),
+        ((Shut, Plain), (Busy, Plain), None),
+        ((Shut, Plain), (Wait, Plain), None),
+        ((Wait, Plain), (Busy, Plain), Some(Motion::Waves)),
+        ((Wait, Plain), (Shut, Plain), Some(Motion::Waves)),
+    ] {
+        assert_eq!(motion(was, now), moves, "{was:?} to {now:?}");
+    }
+}
+
+#[test]
+fn the_menu_leaves_out_what_lan_doesnt_use() {
+    let commands = |status: &Status| {
+        let mut commands = vec![];
+        for item in items(&look(status)) {
+            if let Item::Pick { command, .. } = item {
+                commands.push(command);
+            }
+        }
+        commands
+    };
+    let act = |action| Command::Act(action);
+    let ends = [Command::Window, Command::Hide, Command::Quit];
+    let mut wanted = vec![act(Action::Disconnect), act(Action::KillSwitch(false)), act(Action::AllowLan(false))];
+    wanted.push(act(Action::ConnectOnBoot(false)));
+    wanted.extend(ends.clone());
+    assert_eq!(commands(&connected()), wanted);
+    let lan = Status { route_scope: RouteScope::Overlay.into(), ..connected() };
+    let wanted: Vec<_> = [act(Action::Disconnect), act(Action::ConnectOnBoot(false))].into_iter().chain(ends).collect();
+    assert_eq!(commands(&lan), wanted);
+}
+
+#[test]
+fn strings_lose_what_could_disguise_them() {
+    assert_eq!(clean("a\x1b[31mb\u{202e}c\nd\u{85}\u{200b}"), "a[31mbcd");
+    assert_eq!(clean(&"x".repeat(1000)).len(), 100);
+}
+
+#[test]
+fn a_machines_name_is_one_a_space_takes() {
+    assert_eq!(machine_name("Olya’s MacBook Pro (2)"), "olyas-macbook-pro-2");
+    assert_eq!(machine_name("  Оля  "), "");
+    assert_eq!(machine_name(&format!("{}-b", "a".repeat(62))), "a".repeat(62));
+}

@@ -37,9 +37,7 @@ fn main() -> std::io::Result<()> {
     };
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     let calls = runtime.handle().clone();
-    std::thread::Builder::new()
-        .name("service".into())
-        .spawn(move || runtime.block_on(std::future::pending::<()>()))?;
+    std::thread::Builder::new().name("service".into()).spawn(move || runtime.block_on(std::future::pending::<()>()))?;
     mac::run(options, calls);
     Ok(())
 }

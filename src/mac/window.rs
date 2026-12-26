@@ -8,8 +8,8 @@ use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSAppearanceCustomization, NSApplication, NSButton, NSClickGestureRecognizer, NSColor, NSControlSize,
-    NSControlStateValueOn, NSFont, NSFontWeightRegular, NSFontWeightSemibold, NSMenuItem,
-    NSPopUpButton, NSSegmentSwitchTracking, NSSegmentedControl, NSStackView, NSSwitch, NSTextAlignment, NSTextField,
+    NSControlStateValueOn, NSFont, NSFontWeightRegular, NSFontWeightSemibold, NSMenuItem, NSPopUpButton,
+    NSSegmentSwitchTracking, NSSegmentedControl, NSStackView, NSSwitch, NSTextAlignment, NSTextField,
     NSUserInterfaceLayoutOrientation, NSView, NSWindow, NSWindowButton, NSWindowDelegate, NSWindowStyleMask,
 };
 use objc2_core_foundation::CGPoint;
@@ -455,6 +455,9 @@ impl Window {
         };
         named(&mode, "Mode");
         let exit = self.popup(EXIT, "Exit", controls.exits.iter().map(|e| (e.as_str(), true)));
+        if controls.exits.is_empty() {
+            add_items(&exit, [("None", false)].into_iter());
+        }
         let split_tunnels = SPLIT_TUNNELS.iter().map(|(_, label)| (*label, true));
         let split_tunnel = self.popup(SPLIT_TUNNEL, "Through the tunnel", split_tunnels);
         let addresses = button("", self, sel!(openAddresses:), mtm);
@@ -497,7 +500,8 @@ impl Window {
         for (i, relay) in controls.relays.iter().enumerate() {
             let name = if relay.name.is_empty() { &relay.node_id } else { &relay.name };
             let transports = relay.transports.iter().map(|t| (t.transport.as_str(), !t.fallback_only));
-            let popup = self.popup(RELAY + i as isize, &format!("Transport to {name}"), [("Automatic", true)].into_iter());
+            let popup =
+                self.popup(RELAY + i as isize, &format!("Transport to {name}"), [("Automatic", true)].into_iter());
             if let Some(menu) = popup.menu() {
                 menu.addItem(&NSMenuItem::separatorItem(mtm));
             }
@@ -574,12 +578,13 @@ impl Window {
         let semibold = unsafe { NSFontWeightSemibold };
         views.code.setFont(Some(&NSFont::monospacedDigitSystemFontOfSize_weight(34.0, semibold)));
         views.code.setAlignment(NSTextAlignment::Center);
-        sized(&views.code, None, Some(66.0 - 2.0 * 5.0));
+        let digits = row(&views.code, &[], mtm);
+        sized(&digits, None, Some(66.0));
         views.until.setTextColor(Some(&NSColor::secondaryLabelColor()));
         let whom = label("whoever sent the link", mtm);
         whom.setTextColor(Some(&NSColor::secondaryLabelColor()));
         self.add_group(&[
-            row(&views.code, &[], mtm),
+            digits,
             row(&label("Compare with", mtm), &[&whom], mtm),
             row(&label("Until", mtm), &[&views.until], mtm),
         ]);
@@ -743,7 +748,12 @@ impl Window {
         switch
     }
 
-    fn popup<'a>(&self, tag: isize, name: &str, items: impl Iterator<Item = (&'a str, bool)>) -> Retained<NSPopUpButton> {
+    fn popup<'a>(
+        &self,
+        tag: isize,
+        name: &str,
+        items: impl Iterator<Item = (&'a str, bool)>,
+    ) -> Retained<NSPopUpButton> {
         let popup = NSPopUpButton::new(self.mtm());
         popup.setAutoenablesItems(false);
         popup.setTag(tag);
@@ -771,7 +781,8 @@ fn update_space(views: &SpaceViews, controls: &Controls) {
     views.mode.setSelectedSegment(controls.lan.into());
     // Without an exit there is only LAN to pick.
     views.mode.setEnabled_forSegment(!controls.exits.is_empty() || tunnel, 0);
-    select(&views.exit, controls.exits.iter().position(|exit| *exit == controls.exit));
+    let exit = controls.exits.iter().position(|exit| *exit == controls.exit);
+    select(&views.exit, exit.or(controls.exits.is_empty().then_some(0)));
     views.exit.setEnabled(tunnel && !controls.exits.is_empty());
     select(&views.split_tunnel, SPLIT_TUNNELS.iter().position(|(name, _)| *name == controls.split_tunnel));
     views.split_tunnel.setEnabled(tunnel);

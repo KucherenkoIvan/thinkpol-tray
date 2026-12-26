@@ -5,17 +5,17 @@ use std::f64::consts::PI;
 use std::ptr::null;
 
 use block2::RcBlock;
+use objc2::MainThreadMarker;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Bool};
-use objc2::MainThreadMarker;
 use objc2_app_kit::{NSColor, NSGraphicsContext, NSImage, NSWorkspace};
 use objc2_core_foundation::{CFRetained, CGAffineTransform, CGFloat, CGPoint, CGRect, CGSize, Type};
 use objc2_core_graphics::{CGColor, CGContext, CGLineCap, CGLineJoin, CGMutablePath, CGPath};
 use objc2_foundation::{NSArray, NSNumber, NSRect, NSSize, NSValue, ns_string};
 use objc2_quartz_core::{
     CABasicAnimation, CACurrentMediaTime, CAGradientLayer, CAKeyframeAnimation, CALayer, CAMediaTiming,
-    CAMediaTimingFunction, CAShapeLayer, CATransform3D, NSValueCATransform3DAdditions,
-    kCAAnimationDiscrete, kCAGradientLayerRadial,
+    CAMediaTimingFunction, CAShapeLayer, CATransform3D, NSValueCATransform3DAdditions, kCAAnimationDiscrete,
+    kCAGradientLayerRadial,
 };
 
 use crate::model::{Eye, Motion};
@@ -55,10 +55,8 @@ fn disc(middle: CGPoint, r: CGFloat) -> CFRetained<CGMutablePath> {
 }
 
 fn stroked(path: &CGPath, width: CGFloat) -> Path {
-    unsafe {
-        CGPath::new_copy_by_stroking_path(Some(path), null(), width, CGLineCap::Round, CGLineJoin::Round, 4.0)
-    }
-    .expect("a path that isn't empty has an outline")
+    unsafe { CGPath::new_copy_by_stroking_path(Some(path), null(), width, CGLineCap::Round, CGLineJoin::Round, 4.0) }
+        .expect("a path that isn't empty has an outline")
 }
 
 fn without(path: &CGPath, cut: &CGPath) -> Path {
@@ -176,7 +174,13 @@ pub fn image(eye: Eye, side: CGFloat, color: Option<Retained<NSColor>>) -> Retai
 }
 
 /// The eye on its tile, as the app's icon and in a question; `margin` around it.
-pub fn tile(eye: Eye, side: CGFloat, margin: CGFloat, tile: Retained<NSColor>, ink: Retained<NSColor>) -> Retained<NSImage> {
+pub fn tile(
+    eye: Eye,
+    side: CGFloat,
+    margin: CGFloat,
+    tile: Retained<NSColor>,
+    ink: Retained<NSColor>,
+) -> Retained<NSImage> {
     let shape = whole(eye);
     let wide = side - 2.0 * margin;
     picture(side, move |context| {
@@ -294,11 +298,8 @@ impl Eyes<'_> {
         waves.setBounds(all);
         waves.setPosition(middle);
         for delay in [0.0, 0.32] {
-            let ring = radial(around(middle, units(24.0), units(24.0)), &[
-                (0.56, &clear),
-                (0.78, self.color),
-                (0.94, &clear),
-            ]);
+            let ring =
+                radial(around(middle, units(24.0), units(24.0)), &[(0.56, &clear), (0.78, self.color), (0.94, &clear)]);
             ring.setOpacity(0.0);
             let grow = CABasicAnimation::animationWithKeyPath(Some(ns_string!("transform")));
             let fade = CABasicAnimation::animationWithKeyPath(Some(ns_string!("opacity")));
@@ -309,7 +310,8 @@ impl Eyes<'_> {
             for animation in [grow, fade] {
                 animation.setDuration(WAVE_TAKES);
                 animation.setBeginTime(CACurrentMediaTime() + delay);
-                animation.setTimingFunction(Some(&CAMediaTimingFunction::functionWithControlPoints(0.25, 0.6, 0.5, 1.0)));
+                animation
+                    .setTimingFunction(Some(&CAMediaTimingFunction::functionWithControlPoints(0.25, 0.6, 0.5, 1.0)));
                 ring.addAnimation_forKey(&animation, None);
             }
             waves.addSublayer(&ring);

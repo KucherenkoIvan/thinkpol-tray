@@ -7,9 +7,8 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSAppearanceCustomization, NSColor, NSControlStateValueOff, NSControlStateValueOn, NSFont,
-    NSFontAttributeName, NSForegroundColorAttributeName, NSImage, NSMenu, NSMenuDelegate, NSMenuItem, NSStatusBar,
-    NSStatusItem, NSView,
+    NSAppearanceCustomization, NSColor, NSControlStateValueOff, NSControlStateValueOn, NSFont, NSFontAttributeName,
+    NSForegroundColorAttributeName, NSImage, NSMenu, NSMenuDelegate, NSMenuItem, NSStatusBar, NSStatusItem, NSView,
 };
 use objc2_core_foundation::CGPoint;
 use objc2_foundation::{
@@ -210,8 +209,16 @@ impl Bar {
                     self.append(&sub, picks);
                     entry.setSubmenu(Some(&sub));
                     let font = NSFont::menuFontOfSize(0.0);
-                    let title = NSMutableAttributedString::from_attributed_nsstring(&styled(label, &NSColor::labelColor(), &font));
-                    title.appendAttributedString(&styled(&format!("  {value}"), &NSColor::secondaryLabelColor(), &font));
+                    let title = NSMutableAttributedString::from_attributed_nsstring(&styled(
+                        label,
+                        &NSColor::labelColor(),
+                        &font,
+                    ));
+                    title.appendAttributedString(&styled(
+                        &format!("  {value}"),
+                        &NSColor::secondaryLabelColor(),
+                        &font,
+                    ));
                     entry.setAttributedTitle(Some(&title));
                 }
             }
@@ -222,7 +229,7 @@ impl Bar {
     /// The icon as it rests, for a picture of it.
     #[cfg(debug_assertions)]
     pub fn picture(look: &Look) -> Retained<NSImage> {
-        still(look.eye, look.tint)
+        eye::image(look.eye, EYE, Some(color(look.tint).unwrap_or_else(NSColor::labelColor)))
     }
 }
 

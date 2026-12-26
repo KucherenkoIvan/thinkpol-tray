@@ -29,9 +29,19 @@ fn main() {
     let socket = PathBuf::from(args.next().unwrap_or_else(|| usage()));
     let name = args.next().unwrap_or("connected".into());
     let down = matches!(name.as_str(), "stopped" | "not starting" | "not installed");
-    let state = scene(if name == "stopped" { "disconnected" } else if down { "connected" } else { &name });
+    let state = scene(if name == "stopped" {
+        "disconnected"
+    } else if down {
+        "connected"
+    } else {
+        &name
+    });
     let service = StandIn::new(state.unwrap_or_else(|| usage()));
-    println!("the app's: --socket {} --start-socket {}", socket.display(), socket.with_file_name("start.sock").display());
+    println!(
+        "the app's: --socket {} --start-socket {}",
+        socket.display(),
+        socket.with_file_name("start.sock").display()
+    );
 
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     runtime.spawn(serve(service.clone(), socket, name, down));

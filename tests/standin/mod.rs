@@ -17,6 +17,8 @@ use tokio::task::JoinHandle;
 
 use crate::service::api::{self, JoinProgress, JoinState, RouteScope, Status, Tunnel};
 
+type Change = Box<dyn FnOnce(&mut State)>;
+
 #[derive(Clone)]
 pub struct StandIn {
     state: Arc<Mutex<State>>,
@@ -46,8 +48,12 @@ impl StandIn {
     }
 
     pub fn change<T>(&self, change: impl FnOnce(&mut State) -> T) -> T {
-        let result = change(&mut self.state.lock().unwrap());
-        self.joining_moved.notify_waiters();
+        let mut state = self.state.lock().unwrap();
+        let before = state.join.clone();
+        let result = change(&mut state);
+        if state.join != before {
+            self.joining_moved.notify_waiters();
+        }
         result
     }
 
@@ -103,7 +109,11 @@ impl StandIn {
         if method == "Connect" {
             tokio::time::sleep(self.change(|s| s.connects_in)).await;
             // Unless it was disconnected meanwhile.
-            self.change(|s| if s.status.tunnel() == Tunnel::Starting { s.status.tunnel = Tunnel::Running.into() });
+            self.change(|s| {
+                if s.status.tunnel() == Tunnel::Starting {
+                    s.status.tunnel = Tunnel::Running.into()
+                }
+            });
         }
 
         let head = http::Response::builder().header("content-type", "application/grpc").body(()).unwrap();
@@ -175,7 +185,7 @@ impl State {
         }
         // The calls with a toggle have the same request.
         let on = || read::<api::SetKillSwitchRequest>(message).on;
-        let (call, change): (String, Box<dyn FnOnce(&mut State)>) = match method {
+        let (call, change): (String, Change) = match method {
             "Connect" => (String::new(), Box::new(|s| s.status.tunnel = Tunnel::Starting.into())),
             "Disconnect" => (String::new(), Box::new(|s| s.status.tunnel = Tunnel::Stopped.into())),
             "SetKillSwitch" => {

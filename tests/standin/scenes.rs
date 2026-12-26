@@ -78,7 +78,9 @@ pub fn scene(name: &str) -> Option<State> {
             status.tunnel = Tunnel::Removed.into();
             down(status, "removed_from_space");
         }
-        "server" => *status = Status { mode: Mode::Server.into(), tunnel: Tunnel::Serving.into(), ..Default::default() },
+        "server" => {
+            *status = Status { mode: Mode::Server.into(), tunnel: Tunnel::Serving.into(), ..Default::default() }
+        }
         "not in group" => state.closed = true,
         _ => return None,
     }
