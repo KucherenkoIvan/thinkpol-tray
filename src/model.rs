@@ -383,7 +383,7 @@ impl Model {
         Some(if kill_switch(status).on && !is_lan(status) {
             "The kill switch turns off too, and this Mac uses the internet directly."
         } else {
-            "This Mac leaves the space until you open thinkpol again."
+            "This Mac disconnects from the space."
         })
     }
 
