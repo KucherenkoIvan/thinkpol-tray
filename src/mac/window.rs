@@ -8,7 +8,7 @@ use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSAppearanceCustomization, NSApplication, NSButton, NSClickGestureRecognizer, NSColor, NSControlSize,
-    NSControlStateValueOn, NSFont, NSFontWeightRegular, NSFontWeightSemibold, NSLayoutAttribute, NSMenuItem,
+    NSControlStateValueOn, NSFont, NSFontWeightRegular, NSFontWeightSemibold, NSMenuItem,
     NSPopUpButton, NSSegmentSwitchTracking, NSSegmentedControl, NSStackView, NSSwitch, NSTextAlignment, NSTextField,
     NSUserInterfaceLayoutOrientation, NSView, NSWindow, NSWindowButton, NSWindowDelegate, NSWindowStyleMask,
 };
@@ -304,7 +304,7 @@ impl Window {
     pub fn new(mtm: MainThreadMarker) -> Retained<Window> {
         let style = NSWindowStyleMask::Titled | NSWindowStyleMask::Closable | NSWindowStyleMask::Miniaturizable;
         let column = column(mtm);
-        column.setEdgeInsets(insets(4.0, MARGIN, MARGIN, MARGIN));
+        column.setEdgeInsets(insets(8.0, MARGIN, MARGIN, MARGIN));
         let window = Window::alloc(mtm).set_ivars(Ivars {
             window: window(WIDTH, style, mtm),
             column,
@@ -432,9 +432,7 @@ impl Window {
         let head = Head { tile: Tile::new(mtm), title: label("", mtm), says: label("", mtm) };
         head.title.setFont(Some(&NSFont::boldSystemFontOfSize(15.0)));
         head.says.setFont(Some(&NSFont::systemFontOfSize(12.0)));
-        let texts = stack(NSUserInterfaceLayoutOrientation::Vertical, &[&head.title, &head.says], 1.0, mtm);
-        texts.setAlignment(NSLayoutAttribute::Leading);
-        stretches(&texts);
+        let texts = two_lines(&head.title, &head.says, mtm);
         let mut views: Vec<&NSView> = vec![&head.tile, &texts];
         views.extend(on.map(|on| -> &NSView { on }));
         let row = stack(NSUserInterfaceLayoutOrientation::Horizontal, &views, 12.0, mtm);
@@ -505,9 +503,7 @@ impl Window {
             }
             add_items(&popup, transports);
             let link = label("", mtm);
-            let texts = stack(NSUserInterfaceLayoutOrientation::Vertical, &[&label(name, mtm), &link], 1.0, mtm);
-            texts.setAlignment(NSLayoutAttribute::Leading);
-            rows.push(row(&texts, &[&popup], mtm));
+            rows.push(row(&two_lines(&label(name, mtm), &link, mtm), &[&popup], mtm));
             relays.push((link, popup));
         }
         if !rows.is_empty() {

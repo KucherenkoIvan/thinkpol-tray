@@ -6,10 +6,12 @@ use std::path::{Path, PathBuf};
 
 use block2::RcBlock;
 use objc2::rc::Retained;
-use objc2::{AnyThread, DefinedClass, MainThreadOnly};
+use objc2::ffi::class_replaceMethod;
+use objc2::runtime::{AnyClass, AnyObject, Bool, Imp, Sel};
+use objc2::{AnyThread, ClassType, DefinedClass, MainThreadOnly};
 use objc2_app_kit::{
     NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSBitmapImageFileType,
-    NSBitmapImageRep, NSColor, NSDeviceRGBColorSpace, NSGraphicsContext, NSImage, NSRectFill, NSView,
+    NSBitmapImageRep, NSColor, NSDeviceRGBColorSpace, NSGraphicsContext, NSImage, NSRectFill, NSView, NSWindow,
 };
 use objc2_foundation::{NSDate, NSDictionary, NSPoint, NSRect, NSRunLoop, NSSize, NSString};
 
@@ -21,6 +23,20 @@ pub struct Shot {
     pub of: String,
 }
 
+/// Controls lose their colour while another app is in front, which one that
+/// nobody clicked can't change: windows say they are the front one all the same.
+fn seem_in_front() {
+    extern "C-unwind" fn yes(_: &AnyObject, _: Sel) -> Bool {
+        Bool::YES
+    }
+    // SAFETY: each takes nothing and answers with a BOOL.
+    let yes: Imp = unsafe { std::mem::transmute(yes as extern "C-unwind" fn(_, _) -> _) };
+    for name in [c"isKeyWindow", c"isMainWindow", c"hasKeyAppearance", c"hasMainAppearance", c"_hasActiveAppearance"] {
+        let class: *const AnyClass = NSWindow::class();
+        unsafe { class_replaceMethod(class.cast_mut(), Sel::register(name), yes, c"c@:".as_ptr()) };
+    }
+}
+
 fn pause(ms: u64) {
     let until = NSDate::dateWithTimeIntervalSinceNow(ms as f64 / 1000.0);
     NSRunLoop::currentRunLoop().runUntilDate(&until);
@@ -28,6 +44,7 @@ fn pause(ms: u64) {
 
 impl Shot {
     pub fn take(&self, app: &App) {
+        seem_in_front();
         pause(700);
         if self.of.starts_with("thinkpol://") {
             app.link_opened(self.of.clone());
@@ -35,7 +52,7 @@ impl Shot {
         if let ("addresses", Some(window)) = (self.of.as_str(), app.ivars().window.borrow().clone()) {
             window.open_addresses();
         }
-        println!("{:#?}", app.with_look(crate::menu::items));
+        app.with_look(crate::menu::items).iter().for_each(|item| println!("{item:?}"));
         pause(1800);
         let alert = (self.of == "quit").then(|| {
             let question = app.ivars().model.borrow().quit_question().unwrap_or("(asks nothing)");

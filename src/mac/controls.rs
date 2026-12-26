@@ -9,7 +9,7 @@ use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
     NSBackingStoreType, NSBox, NSBoxType, NSButton, NSColor, NSControlStateValueOff, NSControlStateValueOn, NSFont,
     NSLayoutAttribute, NSLayoutConstraintOrientation, NSLineBreakMode, NSMenuItem, NSPopUpButton, NSScrollView, NSStackView,
-    NSSwitch, NSTextField, NSTitlePosition, NSUserInterfaceLayoutOrientation, NSView, NSWindow, NSWindowStyleMask,
+    NSSwitch, NSTextField, NSTitlePosition, NSTitlebarSeparatorStyle, NSUserInterfaceLayoutOrientation, NSView, NSWindow, NSWindowStyleMask,
 };
 use objc2_foundation::{NSArray, NSDate, NSDateFormatter, NSEdgeInsets, NSPoint, NSRect, NSSize, NSString, ns_string};
 
@@ -54,6 +54,14 @@ pub fn stack(
     stack
 }
 
+/// A name over a smaller line, at the start of a row.
+pub fn two_lines(name: &NSTextField, line: &NSTextField, mtm: MainThreadMarker) -> Retained<NSStackView> {
+    let lines = stack(NSUserInterfaceLayoutOrientation::Vertical, &[name, line], 1.0, mtm);
+    lines.setAlignment(NSLayoutAttribute::Leading);
+    lines.setHuggingPriority_forOrientation(1.0, NSLayoutConstraintOrientation::Horizontal);
+    lines
+}
+
 pub fn insets(top: f64, left: f64, bottom: f64, right: f64) -> NSEdgeInsets {
     NSEdgeInsets { top, left, bottom, right }
 }
@@ -93,6 +101,7 @@ pub fn row(name: &NSView, controls: &[&NSView], mtm: MainThreadMarker) -> Retain
     let row = stack(NSUserInterfaceLayoutOrientation::Horizontal, &[&[name], controls].concat(), 10.0, mtm);
     row.setEdgeInsets(insets(5.0, 11.0, 5.0, 11.0));
     row.heightAnchor().constraintGreaterThanOrEqualToConstant(36.0).setActive(true);
+    name.topAnchor().constraintGreaterThanOrEqualToAnchor_constant(&row.topAnchor(), 5.0).setActive(true);
     row
 }
 
@@ -105,12 +114,10 @@ fn filled(color: &NSColor, mtm: MainThreadMarker) -> Retained<NSBox> {
     filled
 }
 
-/// A view on the light ground of a group, edges rounded.
+/// A view on the ground of a group, corners rounded.
 pub fn framed(view: &NSView, mtm: MainThreadMarker) -> Retained<NSView> {
-    let ground = filled(&NSColor::controlBackgroundColor(), mtm);
+    let ground = filled(&NSColor::quaternarySystemFillColor(), mtm);
     ground.setCornerRadius(8.0);
-    ground.setBorderWidth(0.5);
-    ground.setBorderColor(&NSColor::separatorColor());
     let frame = NSView::new(mtm);
     for view in [&ground, view] {
         frame.addSubview(view);
@@ -164,6 +171,8 @@ pub fn window(width: f64, style: NSWindowStyleMask, mtm: MainThreadMarker) -> Re
     };
     // SAFETY: it is only released with its last reference.
     unsafe { window.setReleasedWhenClosed(false) };
+    window.setTitlebarSeparatorStyle(NSTitlebarSeparatorStyle::None);
+    window.setTitlebarAppearsTransparent(true);
     window
 }
 
