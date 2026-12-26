@@ -138,7 +138,7 @@ fn watching_follows_changes_and_a_restart() {
         until(&mut heard, is_in(Tunnel::Running)).await;
 
         serving.abort();
-        until(&mut heard, |h| *h == Err(Failure::Stopped)).await;
+        until(&mut heard, |h| h.as_ref().is_err_and(|e| *e == Failure::Stopped || panic!("{e:?}"))).await;
         service.serve(&folder.socket());
         until(&mut heard, is_in(Tunnel::Running)).await;
     });
@@ -151,6 +151,9 @@ fn not_in_the_group_is_told_from_stopped() {
         let folder = Folder::new("group");
         stand_in("not in group").serve(&folder.socket());
         assert_eq!(act(&folder.socket(), Action::Connect).await.unwrap_err(), Failure::NotInGroup);
+        // The first refusal may be the group's change on its way.
+        let mut heard = watching(&folder.socket());
+        assert!(tokio::time::timeout(Duration::from_millis(300), heard.recv()).await.is_err());
 
         // The folder's own gate, which the service's calls come after.
         std::fs::set_permissions(&folder.0, std::fs::Permissions::from_mode(0o000)).unwrap();

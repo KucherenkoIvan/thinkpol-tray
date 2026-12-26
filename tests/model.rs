@@ -180,6 +180,7 @@ fn opening_starts_a_service_that_is_down_once() {
 
     model.opened();
     assert!(model.heard(Err(Failure::Stopped), at(6)));
+    assert_eq!(model.look().says, "Starting…");
     model.started(Ok(()));
     model.heard(Ok(connected()), at(7));
     // One that ends later was ended by someone.
