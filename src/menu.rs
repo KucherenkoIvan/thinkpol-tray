@@ -43,7 +43,7 @@ pub fn items(look: &Look) -> Vec<Item> {
     if !look.says.is_empty() {
         items.push(Item::Says { text: look.says.clone(), bad: look.tint == crate::model::Tint::Red });
     }
-    items.extend(look.lines.iter().cloned().map(Item::Line));
+    items.extend(look.failure.iter().chain(&look.lines).cloned().map(Item::Line));
     items.push(Item::Separator);
     match &look.page {
         Page::Nothing => {}

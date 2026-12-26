@@ -1,0 +1,152 @@
+//! The states of the design, by the mock-up's names and a few it lacks.
+
+use std::time::{Duration, SystemTime};
+
+use super::State;
+use crate::service::api::{
+    AddressAction, AddressRule, DataPlane, Exit, Health, HealthLevel, JoinState, KillSwitch, Link, Mode, Neighbor,
+    Reach, Relay, RelayTransport, RouteScope, Status, Tunnel,
+};
+
+/// Also: "stopped" and "not starting", which only a start socket plays, and
+/// "not installed", which nothing does.
+pub const SCENES: [&str; 20] = [
+    "connected",
+    "disconnected",
+    "connecting",
+    "no server answers",
+    "lan",
+    "kill switch off",
+    "no space",
+    "reaching",
+    "waiting",
+    "approved",
+    "declined",
+    "used",
+    "ended",
+    "problems",
+    "exit silent",
+    "no exit",
+    "retrying",
+    "removed",
+    "server",
+    "not in group",
+];
+
+pub fn scene(name: &str) -> Option<State> {
+    let mut state = State { status: connected(), connects_in: Duration::from_millis(1300), ..State::default() };
+    let status = &mut state.status;
+    let kill_switch = status.kill_switch.as_mut()?;
+    match name {
+        "connected" => {}
+        "disconnected" => status.tunnel = Tunnel::Stopped.into(),
+        "connecting" => status.tunnel = Tunnel::Starting.into(),
+        "no server answers" => silent(status),
+        "lan" => status.route_scope = RouteScope::Overlay.into(),
+        "kill switch off" => kill_switch.on = false,
+        "no space" => *status = no_space(),
+        "reaching" | "waiting" | "approved" | "declined" | "used" | "ended" => {
+            *status = no_space();
+            state.joining(match name {
+                "reaching" => JoinState::Connecting,
+                "waiting" => JoinState::Waiting,
+                "approved" => JoinState::Approved,
+                "declined" => JoinState::Declined,
+                "used" => JoinState::Used,
+                _ => JoinState::Ended,
+            });
+        }
+        "problems" => {
+            status.health = Some(Health {
+                level: HealthLevel::Degraded.into(),
+                problems: vec!["dns_not_protected".into(), "split_tunnel_incomplete".into(), "a_new_one".into()],
+                dns_causes: vec!["DNS set by hand on \"Wi-Fi\"".into()],
+                ..Default::default()
+            });
+        }
+        "exit silent" => down(status, "exit_no_handshake"),
+        "no exit" => {
+            status.exits.clear();
+            status.exit.clear();
+            status.route_scope = RouteScope::Overlay.into();
+        }
+        "retrying" => {
+            status.tunnel = Tunnel::Retrying.into();
+            down(status, "retrying");
+        }
+        "removed" => {
+            status.tunnel = Tunnel::Removed.into();
+            down(status, "removed_from_space");
+        }
+        "server" => *status = Status { mode: Mode::Server.into(), tunnel: Tunnel::Serving.into(), ..Default::default() },
+        "not in group" => state.closed = true,
+        _ => return None,
+    }
+    Some(state)
+}
+
+pub fn connected() -> Status {
+    let transports = |names: &[(&str, bool)]| {
+        let transport = |(name, fallback_only): &(&str, bool)| RelayTransport {
+            transport: (*name).into(),
+            fallback_only: *fallback_only,
+        };
+        names.iter().map(transport).collect()
+    };
+    let relay = |id: &str, name: &str, names| Relay {
+        node_id: id.into(),
+        name: name.into(),
+        transports: transports(names),
+        ..Default::default()
+    };
+    let neighbor = |id: &str, ms: u64| Neighbor {
+        node_id: id.into(),
+        up: true,
+        rtt: Duration::from_millis(ms).try_into().ok(),
+        links: vec![Link { transport: "reality".into(), active: true, up: true, ..Default::default() }],
+        ..Default::default()
+    };
+    Status {
+        mode: Mode::Device.into(),
+        tunnel: Tunnel::Running.into(),
+        space_name: "home".into(),
+        route_scope: RouteScope::All.into(),
+        split_tunnel: "space".into(),
+        kill_switch: Some(KillSwitch { on: true, enforced: true, active: true, allow_lan: true, ..Default::default() }),
+        connect_on_boot: true,
+        exits: ["relay-home", "relay-2"].map(|name| Exit { name: name.into() }).into(),
+        exit: "relay-home".into(),
+        address_rules: vec![AddressRule { prefix: "203.0.113.0/24".into(), action: AddressAction::Direct.into() }],
+        relays: vec![
+            relay("a1", "relay-home", &[("reality", false), ("udp", false)]),
+            relay("b2", "relay-2", &[("reality", false), ("udp", true)]),
+        ],
+        reach: Some(Reach { relays: 2, relays_up: 2, ..Default::default() }),
+        data_plane: Some(DataPlane { neighbors: vec![neighbor("a1", 14), neighbor("b2", 48)], ..Default::default() }),
+        ..Default::default()
+    }
+}
+
+pub fn no_space() -> Status {
+    let mut status = Status { mode: Mode::Device.into(), tunnel: Tunnel::Stopped.into(), ..Default::default() };
+    down(&mut status, "no_space");
+    status
+}
+
+/// Nothing answers any more.
+pub fn silent(status: &mut Status) {
+    down(status, "no_link_up");
+    status.reach.get_or_insert_default().relays_up = 0;
+    for neighbor in &mut status.data_plane.get_or_insert_default().neighbors {
+        neighbor.up = false;
+    }
+}
+
+fn down(status: &mut Status, problem: &str) {
+    let health = Health { level: HealthLevel::Down.into(), problems: vec![problem.into()], ..Default::default() };
+    status.health = Some(health);
+}
+
+pub fn join_code_and_end() -> (String, Option<prost_types::Timestamp>) {
+    ("417 702".into(), Some((SystemTime::now() + Duration::from_secs(7 * 24 * 60 * 60)).into()))
+}

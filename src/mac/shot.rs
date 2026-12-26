@@ -1,0 +1,103 @@
+//! Pictures of the app for its maker, light and dark, drawn from inside it:
+//! `--shot PATH OF`, where OF is "window", "addresses", "quit" or a link.
+//! Debug builds only.
+
+use std::path::{Path, PathBuf};
+
+use block2::RcBlock;
+use objc2::rc::Retained;
+use objc2::{AnyThread, DefinedClass, MainThreadOnly};
+use objc2_app_kit::{
+    NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSBitmapImageFileType,
+    NSBitmapImageRep, NSColor, NSDeviceRGBColorSpace, NSGraphicsContext, NSImage, NSRectFill, NSView,
+};
+use objc2_foundation::{NSDate, NSDictionary, NSPoint, NSRect, NSRunLoop, NSSize, NSString};
+
+use super::bar::Bar;
+use super::{App, quit_alert};
+
+pub struct Shot {
+    pub path: PathBuf,
+    pub of: String,
+}
+
+fn pause(ms: u64) {
+    let until = NSDate::dateWithTimeIntervalSinceNow(ms as f64 / 1000.0);
+    NSRunLoop::currentRunLoop().runUntilDate(&until);
+}
+
+impl Shot {
+    pub fn take(&self, app: &App) {
+        pause(700);
+        if self.of.starts_with("thinkpol://") {
+            app.link_opened(self.of.clone());
+        }
+        if let ("addresses", Some(window)) = (self.of.as_str(), app.ivars().window.borrow().clone()) {
+            window.open_addresses();
+        }
+        println!("{:#?}", app.with_look(crate::menu::items));
+        pause(1800);
+        let alert = (self.of == "quit").then(|| {
+            let question = app.ivars().model.borrow().quit_question().unwrap_or("(asks nothing)");
+            quit_alert(question, app.mtm())
+        });
+        let window = match &alert {
+            Some(alert) => {
+                alert.layout();
+                alert.window()
+            }
+            None => app.ivars().window.borrow().as_ref().expect("opened at the start").on_screen(),
+        };
+        for (dark, suffix) in [(false, "light"), (true, "dark")] {
+            let name = unsafe { if dark { NSAppearanceNameDarkAqua } else { NSAppearanceNameAqua } };
+            let look = NSAppearance::appearanceNamed(name).expect("the system's own");
+            window.setAppearance(Some(&look));
+            pause(400);
+            let file = |what: &str| {
+                let name = self.path.file_name().unwrap_or_default().display();
+                self.path.with_file_name(format!("{name}{what}-{suffix}.png"))
+            };
+            let view = window.contentView().and_then(|view| unsafe { view.superview() });
+            save(&view_picture(&view.expect("a window has a frame")), &file(""));
+            let icon = app.with_look(Bar::picture);
+            let draw = RcBlock::new(|| save(&icon_picture(&icon, dark), &file("-icon")));
+            look.performAsCurrentDrawingAppearance(&draw);
+        }
+        app.end();
+    }
+}
+
+fn view_picture(view: &NSView) -> Retained<NSBitmapImageRep> {
+    let picture = view.bitmapImageRepForCachingDisplayInRect(view.bounds()).expect("the window has a size");
+    view.cacheDisplayInRect_toBitmapImageRep(view.bounds(), &picture);
+    picture
+}
+
+/// The menu bar's icon, eight times its size, on a bar's ground.
+fn icon_picture(icon: &NSImage, dark: bool) -> Retained<NSBitmapImageRep> {
+    let side = 8.0 * 22.0;
+    let picture = blank(side as isize);
+    NSGraphicsContext::saveGraphicsState_class();
+    NSGraphicsContext::setCurrentContext(NSGraphicsContext::graphicsContextWithBitmapImageRep(&picture).as_deref());
+    let all = NSRect::new(NSPoint::ZERO, NSSize::new(side, side));
+    NSColor::colorWithWhite_alpha(if dark { 0.15 } else { 0.96 }, 1.0).setFill();
+    NSRectFill(all);
+    icon.drawInRect(NSRect::new(NSPoint::new(16.0, 16.0), NSSize::new(side - 32.0, side - 32.0)));
+    NSGraphicsContext::restoreGraphicsState_class();
+    picture
+}
+
+fn blank(side: isize) -> Retained<NSBitmapImageRep> {
+    unsafe {
+        NSBitmapImageRep::initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel(
+            NSBitmapImageRep::alloc(), std::ptr::null_mut(), side, side, 8, 4, true, false, NSDeviceRGBColorSpace, 0, 0,
+        )
+    }
+    .expect("a small picture")
+}
+
+fn save(picture: &NSBitmapImageRep, path: &Path) {
+    let png = unsafe { picture.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new()) };
+    let written = png.is_some_and(|png| png.writeToFile_atomically(&NSString::from_str(&path.to_string_lossy()), true));
+    println!("{} {}", if written { "wrote" } else { "NOT written:" }, path.display());
+}

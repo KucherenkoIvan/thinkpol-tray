@@ -2,6 +2,7 @@
 //! calls to the service, which end back on it.
 
 mod bar;
+mod controls;
 mod eye;
 mod notify;
 #[cfg(debug_assertions)]
@@ -87,7 +88,7 @@ define_class!(
             self.open_window();
             #[cfg(debug_assertions)]
             if let Some(shot) = &self.ivars().options.shot {
-                shot.take();
+                shot.take(self);
             }
         }
 

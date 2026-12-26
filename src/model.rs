@@ -53,7 +53,9 @@ pub struct Look {
     pub tint: Tint,
     pub title: String,
     pub says: String,
-    /// The last action's failure, then the problems.
+    /// Why the last action was refused.
+    pub failure: Option<String>,
+    /// The problems.
     pub lines: Vec<String>,
     pub page: Page,
 }
@@ -373,7 +375,8 @@ impl Model {
             tint: Tint::Plain,
             title: "thinkpol".into(),
             says,
-            lines: self.failure.iter().cloned().collect(),
+            failure: self.failure.clone(),
+            lines: vec![],
             page: Page::Nothing,
         };
         match &self.service {
@@ -412,7 +415,8 @@ impl Model {
             tint: Tint::Plain,
             title: title.into(),
             says: if eye == Eye::Shut { says.into() } else { join.code },
-            lines: self.failure.iter().cloned().collect(),
+            failure: self.failure.clone(),
+            lines: vec![],
             page,
         }
     }
@@ -443,15 +447,16 @@ impl Model {
             _ if exposed(status) => Tint::Orange,
             _ => Tint::Plain,
         };
-        let mut lines: Vec<String> = self.failure.iter().cloned().collect();
+        let mut lines = vec![];
         for problem in problems(status) {
-            if problem != says && !lines.contains(&problem) {
+            if problem != says && Some(&problem) != self.failure.as_ref() && !lines.contains(&problem) {
                 lines.push(problem);
             }
         }
         let title = if status.space_name.is_empty() { "thinkpol".into() } else { status.space_name.clone() };
         let shows_links = matches!(eye, Eye::Open | Eye::Alarm) && status.tunnel() == Tunnel::Running;
-        Look { eye, tint, title, says, lines, page: Page::Space(self.controls(status, lan, shows_links)) }
+        let page = Page::Space(self.controls(status, lan, shows_links));
+        Look { eye, tint, title, says, failure: self.failure.clone(), lines, page }
     }
 
     fn controls(&self, status: &Status, lan: bool, shows_links: bool) -> Controls {

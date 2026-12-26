@@ -7,14 +7,14 @@ use std::ptr::null;
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Bool};
-use objc2::{AnyThread, MainThreadMarker};
+use objc2::MainThreadMarker;
 use objc2_app_kit::{NSColor, NSGraphicsContext, NSImage, NSWorkspace};
-use objc2_core_foundation::{CFRetained, CGAffineTransform, CGFloat, CGPoint, CGRect, CGSize};
+use objc2_core_foundation::{CFRetained, CGAffineTransform, CGFloat, CGPoint, CGRect, CGSize, Type};
 use objc2_core_graphics::{CGColor, CGContext, CGLineCap, CGLineJoin, CGMutablePath, CGPath};
-use objc2_foundation::{NSArray, NSNumber, NSRect, NSSize, NSString, NSValue, ns_string};
+use objc2_foundation::{NSArray, NSNumber, NSRect, NSSize, NSValue, ns_string};
 use objc2_quartz_core::{
     CABasicAnimation, CACurrentMediaTime, CAGradientLayer, CAKeyframeAnimation, CALayer, CAMediaTiming,
-    CAMediaTimingFunction, CAShapeLayer, CATransform3DMakeScale, NSValueCATransform3DAdditions,
+    CAMediaTimingFunction, CAShapeLayer, CATransform3D, NSValueCATransform3DAdditions,
     kCAAnimationDiscrete, kCAGradientLayerRadial,
 };
 
@@ -65,12 +65,17 @@ fn without(path: &CGPath, cut: &CGPath) -> Path {
     CGPath::new_copy_by_subtracting_path(Some(path), Some(cut), false).expect("both paths are valid")
 }
 
+/// A path that is no longer added to.
+fn whole_path(path: &CGPath) -> Path {
+    path.retain()
+}
+
 fn together(parts: &[&CGPath]) -> Path {
     let all = CGMutablePath::new();
     for part in parts {
         unsafe { CGMutablePath::add_path(Some(&all), null(), Some(part)) };
     }
-    all.into()
+    whole_path(&all)
 }
 
 fn lid() -> Path {
@@ -84,13 +89,13 @@ fn lid() -> Path {
         unsafe { CGMutablePath::add_curve_to_point(Some(&path), null(), ax, ay, bx, by, x, y) };
     }
     CGMutablePath::close_subpath(Some(&path));
-    path.into()
+    whole_path(&path)
 }
 
 fn hourglass() -> Path {
     let half = [at(7.1, 6.3), at(12.9, 6.3), at(12.9, 7.0), at(10.7, 10.0), at(12.9, 13.0), at(12.9, 13.7)];
     let rest = [at(7.1, 13.7), at(7.1, 13.0), at(9.3, 10.0), at(7.1, 7.0)];
-    polygon(&[&half[..], &rest].concat()).into()
+    whole_path(&polygon(&[&half[..], &rest].concat()))
 }
 
 fn spinner() -> Path {
@@ -230,7 +235,8 @@ pub fn layers(
     if let Some(pupil) = pupil(eye) {
         let pupil = eye_layers.shape(&pupil);
         if !still {
-            pupil.addAnimation_forKey(&if eye == Eye::Busy { spinning() } else { turning() }, None);
+            let animation = if eye == Eye::Busy { spinning() } else { turning() };
+            pupil.addAnimation_forKey(&animation, None);
         }
         root.addSublayer(&pupil);
     }
@@ -297,7 +303,7 @@ impl Eyes<'_> {
             let grow = CABasicAnimation::animationWithKeyPath(Some(ns_string!("transform")));
             let fade = CABasicAnimation::animationWithKeyPath(Some(ns_string!("opacity")));
             unsafe {
-                grow.setFromValue(Some(&NSValue::valueWithCATransform3D(CATransform3DMakeScale(0.46, 0.35, 1.0))));
+                grow.setFromValue(Some(&NSValue::valueWithCATransform3D(CATransform3D::new_scale(0.46, 0.35, 1.0))));
                 fade.setFromValue(Some(&NSNumber::new_f64(0.6)));
             }
             for animation in [grow, fade] {
@@ -339,26 +345,23 @@ fn radial(frame: CGRect, stops: &[(CGFloat, &CGColor)]) -> Retained<CAGradientLa
     layer
 }
 
-fn rotation() -> &'static NSString {
-    ns_string!("transform.rotation.z")
-}
-
-fn spinning() -> Retained<CAKeyframeAnimation> {
-    let animation = CAKeyframeAnimation::animationWithKeyPath(Some(rotation()));
-    let turns = [0.0, 2.0 * PI].map(NSNumber::new_f64);
-    unsafe { animation.setValues(Some(&NSArray::from_retained_slice(&turns).into_super_array())) };
-    animation.setDuration(0.9);
-    animation.setRepeatCount(f32::INFINITY);
+fn rotating(angles: &[f64], takes: f64, times: f32) -> Retained<CAKeyframeAnimation> {
+    let animation = CAKeyframeAnimation::animationWithKeyPath(Some(ns_string!("transform.rotation.z")));
+    let angles: Vec<_> = angles.iter().map(|angle| NSNumber::new_f64(*angle)).collect();
+    let angles: Vec<&AnyObject> = angles.iter().map(|angle| -> &AnyObject { angle }).collect();
+    unsafe { animation.setValues(Some(&NSArray::from_slice(&angles))) };
+    animation.setDuration(takes);
+    animation.setRepeatCount(times);
     animation
 }
 
+fn spinning() -> Retained<CAKeyframeAnimation> {
+    rotating(&[0.0, 2.0 * PI], 0.9, f32::INFINITY)
+}
+
 fn turning() -> Retained<CAKeyframeAnimation> {
-    let animation = CAKeyframeAnimation::animationWithKeyPath(Some(rotation()));
-    let turns = [0.0, 0.0, PI, PI].map(NSNumber::new_f64);
+    let animation = rotating(&[0.0, 0.0, PI, PI], TURN_TAKES, (60.0 / TURN_TAKES) as f32);
     let times = [0.0, 0.75, 0.9, 1.0].map(NSNumber::new_f64);
-    unsafe { animation.setValues(Some(&NSArray::from_retained_slice(&turns).into_super_array())) };
     animation.setKeyTimes(Some(&NSArray::from_retained_slice(&times)));
-    animation.setDuration(TURN_TAKES);
-    animation.setRepeatCount((60.0 / TURN_TAKES) as f32);
     animation
 }

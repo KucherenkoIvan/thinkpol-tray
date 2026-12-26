@@ -7,7 +7,7 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSAttributedStringAppKitAdditions, NSColor, NSControlStateValueOff, NSControlStateValueOn, NSFont,
+    NSAppearanceCustomization, NSColor, NSControlStateValueOff, NSControlStateValueOn, NSFont,
     NSFontAttributeName, NSForegroundColorAttributeName, NSImage, NSMenu, NSMenuDelegate, NSMenuItem, NSStatusBar,
     NSStatusItem, NSView,
 };
@@ -221,8 +221,8 @@ impl Bar {
 
     /// The icon as it rests, for a picture of it.
     #[cfg(debug_assertions)]
-    pub fn picture(&self) -> Option<Retained<NSImage>> {
-        app().with_look(|look| Some(still(look.eye, look.tint)))
+    pub fn picture(look: &Look) -> Retained<NSImage> {
+        still(look.eye, look.tint)
     }
 }
 
@@ -243,7 +243,7 @@ fn says_line(says: &str, bad: bool) -> Retained<NSAttributedString> {
     styled(says, &color, &NSFont::menuFontOfSize(0.0))
 }
 
-fn styled(string: &str, color: &NSColor, font: &NSFont) -> Retained<NSAttributedString> {
+pub fn styled(string: &str, color: &NSColor, font: &NSFont) -> Retained<NSAttributedString> {
     let string = NSMutableAttributedString::from_nsstring(&text(string));
     let all = NSRange::new(0, string.length());
     let set = |name: &NSString, value: &AnyObject| unsafe { string.addAttribute_value_range(name, value, all) };

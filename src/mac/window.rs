@@ -1,0 +1,809 @@
+//! The app's one window: the space's settings, the form to join one, or how
+//! a joining goes.
+
+use std::cell::{Cell, RefCell};
+
+use objc2::rc::Retained;
+use objc2::runtime::{AnyObject, ProtocolObject};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
+use objc2_app_kit::{
+    NSAppearanceCustomization, NSApplication, NSButton, NSClickGestureRecognizer, NSColor, NSControlSize,
+    NSControlStateValueOn, NSFont, NSFontWeightRegular, NSFontWeightSemibold, NSLayoutAttribute, NSMenuItem,
+    NSPopUpButton, NSSegmentSwitchTracking, NSSegmentedControl, NSStackView, NSSwitch, NSTextAlignment, NSTextField,
+    NSUserInterfaceLayoutOrientation, NSView, NSWindow, NSWindowButton, NSWindowDelegate, NSWindowStyleMask,
+};
+use objc2_core_foundation::CGPoint;
+use objc2_foundation::{
+    NSArray, NSMutableAttributedString, NSNotification, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, ns_string,
+};
+use objc2_quartz_core::CATransaction;
+
+use super::bar::styled;
+use super::controls::*;
+use super::eye::{self, Place};
+use super::{app, on_main, resolved, text};
+use crate::menu::{Command, SPLIT_TUNNELS};
+use crate::model::{Controls, Eye, Link, Look, Motion, Page, Relay, Tint, machine_name};
+use crate::service::Action;
+use crate::service::api::{AddressAction, AddressRule, JoinRequest, RouteScope};
+
+const WIDTH: f64 = 424.0;
+const MARGIN: f64 = 16.0;
+const SHEET_WIDTH: f64 = 348.0;
+const RULES: [(AddressAction, &str); 3] =
+    [(AddressAction::Direct, "Direct"), (AddressAction::Tunnel, "Tunnel"), (AddressAction::Block, "Blocked")];
+
+/// What a control is for, as its tag. A relay's or a rule's place is added to
+/// the last two.
+const CONNECTED: isize = 1;
+const KILL_SWITCH: isize = 2;
+const ALLOW_LAN: isize = 3;
+const CONNECT_AT_START: isize = 4;
+const EXIT: isize = 5;
+const SPLIT_TUNNEL: isize = 6;
+const RELAY: isize = 10_000;
+const RULE: isize = 20_000;
+
+define_class!(
+    /// The big eye on its tile.
+    #[unsafe(super(NSView))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = Cell<Option<Eye>>]
+    struct Tile;
+
+    impl Tile {
+        #[unsafe(method(viewDidChangeEffectiveAppearance))]
+        fn appearance_changed(&self) {
+            if let Some(eye) = self.ivars().get() {
+                self.draw(eye, None);
+            }
+        }
+    }
+);
+
+impl Tile {
+    const SIDE: f64 = 40.0;
+    const EYE: f64 = 26.0;
+
+    fn new(mtm: MainThreadMarker) -> Retained<Tile> {
+        let tile = Tile::alloc(mtm).set_ivars(Cell::new(None));
+        let tile: Retained<Tile> = unsafe { msg_send![super(tile), init] };
+        tile.setWantsLayer(true);
+        sized(&tile, Some(Tile::SIDE), Some(Tile::SIDE));
+        tile
+    }
+
+    fn show(&self, eye: Eye, motion: Option<Motion>) {
+        if self.ivars().replace(Some(eye)) != Some(eye) || motion.is_some() {
+            self.draw(eye, motion);
+        }
+    }
+
+    fn draw(&self, eye: Eye, motion: Option<Motion>) {
+        let Some(layer) = self.layer() else { return };
+        let (tile, ink) = match eye {
+            Eye::Open => (NSColor::systemBlueColor(), NSColor::whiteColor()),
+            Eye::Alarm => (NSColor::systemRedColor(), NSColor::whiteColor()),
+            _ => (NSColor::labelColor(), NSColor::windowBackgroundColor()),
+        };
+        let appearance = self.effectiveAppearance();
+        let scale = self.window().map_or(2.0, |w| w.backingScaleFactor());
+        CATransaction::begin();
+        CATransaction::setDisableActions(true);
+        layer.setCornerRadius(Tile::SIDE * 0.225);
+        layer.setMasksToBounds(true);
+        layer.setBackgroundColor(Some(&resolved(&tile, &appearance)));
+        unsafe { layer.setSublayers(None) };
+        let ink = resolved(&ink, &appearance);
+        if let Some(eye) = eye::layers(eye, motion, Tile::EYE, scale, &ink, Place::Tile, self.mtm()) {
+            eye.setPosition(CGPoint { x: Tile::SIDE / 2.0, y: Tile::SIDE / 2.0 });
+            layer.addSublayer(&eye);
+        }
+        CATransaction::commit();
+    }
+}
+
+/// What a page is built from; the rest is set on the views it has.
+#[derive(PartialEq)]
+enum Shape {
+    Nothing,
+    Space { exits: Vec<String>, relays: Vec<Relay> },
+    Join { has_link: bool },
+    Joining { stoppable: bool },
+}
+
+impl Shape {
+    fn of(page: &Page) -> Shape {
+        match page {
+            Page::Nothing => Shape::Nothing,
+            Page::Space(controls) => {
+                let bare = |r: &Relay| Relay { picked: String::new(), link: Link::Off, ..r.clone() };
+                Shape::Space { exits: controls.exits.clone(), relays: controls.relays.iter().map(bare).collect() }
+            }
+            Page::Join { has_link } => Shape::Join { has_link: *has_link },
+            Page::Joining { stoppable, .. } => Shape::Joining { stoppable: *stoppable },
+        }
+    }
+}
+
+struct Head {
+    tile: Retained<Tile>,
+    title: Retained<NSTextField>,
+    says: Retained<NSTextField>,
+}
+
+struct SpaceViews {
+    on: Retained<NSSwitch>,
+    mode: Retained<NSSegmentedControl>,
+    exit: Retained<NSPopUpButton>,
+    split_tunnel: Retained<NSPopUpButton>,
+    addresses: Retained<NSButton>,
+    /// Each relay's line about its link, and its transports.
+    relays: Vec<(Retained<NSTextField>, Retained<NSPopUpButton>)>,
+    kill_switch: Retained<NSSwitch>,
+    allow_lan: Retained<NSSwitch>,
+    connect_on_boot: Retained<NSSwitch>,
+    /// The names of what doesn't apply in the mode LAN.
+    tunnel_only: Vec<Retained<NSTextField>>,
+}
+
+struct JoinViews {
+    /// None when a link was opened.
+    link: Option<Retained<NSTextField>>,
+    name: Retained<NSTextField>,
+    overlay: Retained<NSSwitch>,
+    tunnel: Retained<NSSwitch>,
+    kill_switch: Retained<NSSwitch>,
+    kill_switch_name: Retained<NSTextField>,
+}
+
+struct JoiningViews {
+    code: Retained<NSTextField>,
+    until: Retained<NSTextField>,
+}
+
+enum PageViews {
+    Nothing,
+    Space(SpaceViews),
+    Join(JoinViews),
+    Joining(JoiningViews),
+}
+
+struct Views {
+    head: Option<Head>,
+    /// The refusal and the problems.
+    lines: Retained<NSTextField>,
+    page: PageViews,
+}
+
+struct Sheet {
+    window: Retained<NSWindow>,
+    list: Retained<Column>,
+    lines: Retained<NSTextField>,
+    field: Retained<NSTextField>,
+    rules: Vec<AddressRule>,
+}
+
+pub struct Ivars {
+    window: Retained<NSWindow>,
+    column: Retained<Column>,
+    shape: RefCell<Option<Shape>>,
+    views: RefCell<Option<Views>>,
+    controls: RefCell<Option<Controls>>,
+    sheet: RefCell<Option<Sheet>>,
+}
+
+define_class!(
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = Ivars]
+    pub struct Window;
+
+    unsafe impl NSObjectProtocol for Window {}
+
+    unsafe impl NSWindowDelegate for Window {
+        #[unsafe(method(windowWillClose:))]
+        fn will_close(&self, _: &NSNotification) {
+            // Later, since this window is still at it.
+            on_main(|app| app.window_closed());
+        }
+    }
+
+    impl Window {
+        #[unsafe(method(toggled:))]
+        fn toggled(&self, switch: &NSSwitch) {
+            let on = switch.state() == NSControlStateValueOn;
+            app().act(match switch.tag() {
+                CONNECTED if on => Action::Connect,
+                CONNECTED => Action::Disconnect,
+                KILL_SWITCH => Action::KillSwitch(on),
+                ALLOW_LAN => Action::AllowLan(on),
+                CONNECT_AT_START => Action::ConnectOnBoot(on),
+                _ => return,
+            });
+        }
+
+        #[unsafe(method(modePicked:))]
+        fn mode_picked(&self, mode: &NSSegmentedControl) {
+            let lan = mode.selectedSegment() == 1;
+            app().act(Action::RouteScope(if lan { RouteScope::Overlay } else { RouteScope::All }));
+        }
+
+        #[unsafe(method(picked:))]
+        fn picked(&self, popup: &NSPopUpButton) {
+            let Some(index) = usize::try_from(popup.indexOfSelectedItem()).ok() else { return };
+            if let Some(action) = self.picked_action(popup.tag(), index) {
+                app().act(action);
+            }
+        }
+
+        #[unsafe(method(openAddresses:))]
+        fn open_addresses_clicked(&self, _: &AnyObject) {
+            self.open_addresses();
+        }
+
+        #[unsafe(method(addAddress:))]
+        fn add_address(&self, _: &AnyObject) {
+            let Some(prefix) = self.new_address() else { return };
+            let mut rules = self.rules();
+            rules.push(AddressRule { prefix, action: AddressAction::Direct.into() });
+            app().act(Action::AddressRules(rules));
+        }
+
+        #[unsafe(method(removeAddress:))]
+        fn remove_address(&self, button: &NSButton) {
+            let mut rules = self.rules();
+            let index = (button.tag() - RULE) as usize;
+            if index < rules.len() {
+                rules.remove(index);
+                app().act(Action::AddressRules(rules));
+            }
+        }
+
+        #[unsafe(method(closeAddresses:))]
+        fn close_addresses(&self, _: &AnyObject) {
+            self.end_sheet();
+        }
+
+        #[unsafe(method(internetToggled:))]
+        fn internet_toggled(&self, _: &NSSwitch) {
+            if let Some(Views { page: PageViews::Join(form), .. }) = &*self.ivars().views.borrow() {
+                let on = is_on(&form.tunnel);
+                set(&form.kill_switch, on);
+                form.kill_switch.setEnabled(on);
+                grey(&form.kill_switch_name, !on);
+            }
+        }
+
+        #[unsafe(method(join:))]
+        fn join(&self, _: &AnyObject) {
+            if let Some(Views { page: PageViews::Join(form), .. }) = &*self.ivars().views.borrow() {
+                app().join(JoinRequest {
+                    link: form.link.as_ref().map(|field| typed(field)).unwrap_or_default(),
+                    name: typed(&form.name),
+                    overlay: is_on(&form.overlay),
+                    tunnel: is_on(&form.tunnel),
+                    kill_switch: is_on(&form.kill_switch),
+                });
+            }
+        }
+
+        #[unsafe(method(stopJoining:))]
+        fn stop_joining(&self, _: &AnyObject) {
+            app().command(Command::StopJoin);
+        }
+
+        #[unsafe(method(closeWindow:))]
+        fn close_clicked(&self, _: &AnyObject) {
+            self.close();
+        }
+    }
+);
+
+impl Window {
+    pub fn new(mtm: MainThreadMarker) -> Retained<Window> {
+        let style = NSWindowStyleMask::Titled | NSWindowStyleMask::Closable | NSWindowStyleMask::Miniaturizable;
+        let column = column(mtm);
+        column.setEdgeInsets(insets(4.0, MARGIN, MARGIN, MARGIN));
+        let window = Window::alloc(mtm).set_ivars(Ivars {
+            window: window(WIDTH, style, mtm),
+            column,
+            shape: RefCell::default(),
+            views: RefCell::default(),
+            controls: RefCell::default(),
+            sheet: RefCell::default(),
+        });
+        let this: Retained<Window> = unsafe { msg_send![super(window), init] };
+        let Ivars { window, column, .. } = this.ivars();
+        window.setDelegate(Some(ProtocolObject::from_ref(&*this)));
+        window.setContentView(Some(&scrolling(column, WIDTH, mtm)));
+        if let Some(zoom) = window.standardWindowButton(NSWindowButton::ZoomButton) {
+            zoom.setEnabled(false);
+        }
+        this
+    }
+
+    pub fn bring_forward(&self) {
+        let window = &self.ivars().window;
+        if !window.isVisible() {
+            window.center();
+        }
+        NSApplication::sharedApplication(self.mtm()).activate();
+        window.makeKeyAndOrderFront(None);
+    }
+
+    pub fn close(&self) {
+        self.end_sheet();
+        self.ivars().window.close();
+    }
+
+    fn end_sheet(&self) {
+        if let Some(sheet) = self.ivars().sheet.take() {
+            self.ivars().window.endSheet(&sheet.window);
+        }
+    }
+
+    pub fn show(&self, look: &Look, motion: Option<Motion>) {
+        let ivars = self.ivars();
+        let controls = match &look.page {
+            Page::Space(controls) => Some(controls.clone()),
+            _ => None,
+        };
+        ivars.controls.replace(controls);
+        let shape = Shape::of(&look.page);
+        if ivars.shape.borrow().as_ref() != Some(&shape) {
+            ivars.shape.replace(Some(shape));
+            self.build(look);
+        }
+        if let Some(views) = &*ivars.views.borrow() {
+            self.update(views, look, motion);
+        }
+        self.update_sheet(look);
+        self.fit();
+    }
+
+    fn picked_action(&self, tag: isize, index: usize) -> Option<Action> {
+        let controls = self.ivars().controls.borrow();
+        let controls = controls.as_ref()?;
+        match tag {
+            EXIT => Some(Action::Exit(controls.exits.get(index)?.clone())),
+            SPLIT_TUNNEL => Some(Action::SplitTunnel(SPLIT_TUNNELS.get(index)?.0)),
+            RULE.. => {
+                let mut rules = controls.rules.clone();
+                rules.get_mut((tag - RULE) as usize)?.action = RULES.get(index)?.0.into();
+                Some(Action::AddressRules(rules))
+            }
+            RELAY.. => {
+                let relay = controls.relays.get((tag - RELAY) as usize)?;
+                // The first is the space's order, the second the line under it.
+                let transport = match index {
+                    0 => String::new(),
+                    _ => relay.transports.get(index.checked_sub(2)?)?.transport.clone(),
+                };
+                Some(Action::Transport { node_id: relay.node_id.clone(), transport })
+            }
+            _ => None,
+        }
+    }
+
+    fn rules(&self) -> Vec<AddressRule> {
+        self.ivars().controls.borrow().as_ref().map(|c| c.rules.clone()).unwrap_or_default()
+    }
+
+    fn new_address(&self) -> Option<String> {
+        let sheet = self.ivars().sheet.borrow();
+        Some(typed(&sheet.as_ref()?.field)).filter(|address| !address.is_empty())
+    }
+
+    fn build(&self, look: &Look) {
+        let mtm = self.mtm();
+        let Ivars { window, column, .. } = self.ivars();
+        self.end_sheet();
+        empty(column);
+        let lines = wrapping(mtm);
+        let title = match look.page {
+            Page::Join { .. } => "Join a space",
+            Page::Joining { .. } => &look.title,
+            _ => "thinkpol",
+        };
+        window.setTitle(&text(title));
+
+        let (head, page) = match &look.page {
+            Page::Nothing => {
+                let head = self.head(None);
+                (Some(head), PageViews::Nothing)
+            }
+            Page::Space(controls) => {
+                let on: Retained<NSSwitch> = self.switch(CONNECTED, "Connected", NSControlSize::Large);
+                (Some(self.head(Some(&on))), PageViews::Space(self.space(on, controls)))
+            }
+            Page::Join { has_link } => (None, PageViews::Join(self.join_form(!has_link))),
+            Page::Joining { stoppable, .. } => (None, PageViews::Joining(self.joining(*stoppable))),
+        };
+        // Under the head, over the rest.
+        column.insertArrangedSubview_atIndex(&lines, head.is_some().into());
+        fill_width(column, &lines, 4.0);
+        column.setCustomSpacing_afterView(10.0, &lines);
+        self.ivars().views.replace(Some(Views { head, lines, page }));
+    }
+
+    fn head(&self, on: Option<&NSSwitch>) -> Head {
+        let mtm = self.mtm();
+        let head = Head { tile: Tile::new(mtm), title: label("", mtm), says: label("", mtm) };
+        head.title.setFont(Some(&NSFont::boldSystemFontOfSize(15.0)));
+        head.says.setFont(Some(&NSFont::systemFontOfSize(12.0)));
+        let texts = stack(NSUserInterfaceLayoutOrientation::Vertical, &[&head.title, &head.says], 1.0, mtm);
+        texts.setAlignment(NSLayoutAttribute::Leading);
+        stretches(&texts);
+        let mut views: Vec<&NSView> = vec![&head.tile, &texts];
+        views.extend(on.map(|on| -> &NSView { on }));
+        let row = stack(NSUserInterfaceLayoutOrientation::Horizontal, &views, 12.0, mtm);
+        self.add(&row, 14.0);
+        fill_width(&self.ivars().column, &row, 4.0);
+        head
+    }
+
+    fn space(&self, on: Retained<NSSwitch>, controls: &Controls) -> SpaceViews {
+        let mtm = self.mtm();
+        let labels = NSArray::from_slice(&[ns_string!("Tunnel"), ns_string!("LAN")]);
+        let mode = unsafe {
+            NSSegmentedControl::segmentedControlWithLabels_trackingMode_target_action(
+                &labels,
+                NSSegmentSwitchTracking::SelectOne,
+                Some(self),
+                Some(sel!(modePicked:)),
+                mtm,
+            )
+        };
+        named(&mode, "Mode");
+        let exit = self.popup(EXIT, "Exit", controls.exits.iter().map(|e| (e.as_str(), true)));
+        let split_tunnels = SPLIT_TUNNELS.iter().map(|(_, label)| (*label, true));
+        let split_tunnel = self.popup(SPLIT_TUNNEL, "Through the tunnel", split_tunnels);
+        let addresses = button("", self, sel!(openAddresses:), mtm);
+        addresses.setBordered(false);
+        named(&addresses, "Addresses");
+
+        let mut tunnel_only = vec![];
+        let mut tunnel_row = |name: &str, control: &NSView| {
+            let name = label(name, mtm);
+            tunnel_only.push(name.clone());
+            row(&name, &[control], mtm)
+        };
+        let not_yet = |name: &str| {
+            let (name, value) = (label(name, mtm), label("Not yet", mtm));
+            grey(&name, true);
+            grey(&value, true);
+            row(&name, &[&value], mtm)
+        };
+        self.add_group(&[row(&label("Mode", mtm), &[&mode], mtm), tunnel_row("Exit", &exit)]);
+
+        self.add_title("Split tunnel");
+        let address_row = tunnel_row("Addresses", &addresses);
+        let click = unsafe {
+            NSClickGestureRecognizer::initWithTarget_action(
+                NSClickGestureRecognizer::alloc(mtm),
+                Some(self),
+                Some(sel!(openAddresses:)),
+            )
+        };
+        address_row.addGestureRecognizer(&click);
+        self.add_group(&[
+            tunnel_row("Through the tunnel", &split_tunnel),
+            not_yet("Apps"),
+            not_yet("Sites"),
+            address_row,
+        ]);
+
+        let mut relays = vec![];
+        let mut rows = vec![];
+        for (i, relay) in controls.relays.iter().enumerate() {
+            let name = if relay.name.is_empty() { &relay.node_id } else { &relay.name };
+            let transports = relay.transports.iter().map(|t| (t.transport.as_str(), !t.fallback_only));
+            let popup = self.popup(RELAY + i as isize, &format!("Transport to {name}"), [("Automatic", true)].into_iter());
+            if let Some(menu) = popup.menu() {
+                menu.addItem(&NSMenuItem::separatorItem(mtm));
+            }
+            add_items(&popup, transports);
+            let link = label("", mtm);
+            let texts = stack(NSUserInterfaceLayoutOrientation::Vertical, &[&label(name, mtm), &link], 1.0, mtm);
+            texts.setAlignment(NSLayoutAttribute::Leading);
+            rows.push(row(&texts, &[&popup], mtm));
+            relays.push((link, popup));
+        }
+        if !rows.is_empty() {
+            self.add_title("Connections");
+            self.add_group(&rows);
+        }
+
+        let small = |tag, name: &str| self.switch(tag, name, NSControlSize::Small);
+        let kill_switch = small(KILL_SWITCH, "Kill switch");
+        let allow_lan = small(ALLOW_LAN, "Allow local network");
+        let connect_on_boot = small(CONNECT_AT_START, "Connect at start");
+        self.add_title("This Mac");
+        self.add_group(&[
+            tunnel_row("Kill switch", &kill_switch),
+            tunnel_row("Allow local network", &allow_lan),
+            row(&label("Connect at start", mtm), &[&connect_on_boot], mtm),
+        ]);
+        SpaceViews {
+            on,
+            mode,
+            exit,
+            split_tunnel,
+            addresses,
+            relays,
+            kill_switch,
+            allow_lan,
+            connect_on_boot,
+            tunnel_only,
+        }
+    }
+
+    fn join_form(&self, asks_link: bool) -> JoinViews {
+        let mtm = self.mtm();
+        let switch = |name: &str| {
+            let switch = self.switch(0, name, NSControlSize::Small);
+            set(&switch, true);
+            switch
+        };
+        let form = JoinViews {
+            link: asks_link.then(|| field("", "thinkpol://join/…", "Link", 220.0, mtm)),
+            name: field(&machine_name(&host_name()), "", "Name", 172.0, mtm),
+            overlay: switch("Reach other machines"),
+            tunnel: switch("Internet through the space"),
+            kill_switch: switch("Kill switch"),
+            kill_switch_name: label("Kill switch", mtm),
+        };
+        unsafe { form.tunnel.setAction(Some(sel!(internetToggled:))) };
+        let mut rows = vec![];
+        rows.extend(form.link.as_ref().map(|link| row(&label("Link", mtm), &[link], mtm)));
+        rows.push(row(&label("Name", mtm), &[&form.name], mtm));
+        rows.push(row(&label("Reach other machines", mtm), &[&form.overlay], mtm));
+        rows.push(row(&label("Internet through the space", mtm), &[&form.tunnel], mtm));
+        rows.push(row(&form.kill_switch_name, &[&form.kill_switch], mtm));
+        self.add_group(&rows);
+
+        let cancel = button("Cancel", self, sel!(closeWindow:), mtm);
+        cancel.setKeyEquivalent(ns_string!("\u{1b}"));
+        let join = button("Join", self, sel!(join:), mtm);
+        join.setKeyEquivalent(ns_string!("\r"));
+        self.add_foot(&[&spacer(mtm), &cancel, &join]);
+        self.ivars().window.makeFirstResponder(Some(form.link.as_ref().unwrap_or(&form.name)));
+        form
+    }
+
+    fn joining(&self, stoppable: bool) -> JoiningViews {
+        let mtm = self.mtm();
+        let views = JoiningViews { code: label("", mtm), until: label("", mtm) };
+        let semibold = unsafe { NSFontWeightSemibold };
+        views.code.setFont(Some(&NSFont::monospacedDigitSystemFontOfSize_weight(34.0, semibold)));
+        views.code.setAlignment(NSTextAlignment::Center);
+        sized(&views.code, None, Some(66.0 - 2.0 * 5.0));
+        views.until.setTextColor(Some(&NSColor::secondaryLabelColor()));
+        let whom = label("whoever sent the link", mtm);
+        whom.setTextColor(Some(&NSColor::secondaryLabelColor()));
+        self.add_group(&[
+            row(&views.code, &[], mtm),
+            row(&label("Compare with", mtm), &[&whom], mtm),
+            row(&label("Until", mtm), &[&views.until], mtm),
+        ]);
+        let close = button("Close", self, sel!(closeWindow:), mtm);
+        close.setKeyEquivalent(ns_string!("\r"));
+        let stop = button("Stop joining", self, sel!(stopJoining:), mtm);
+        stop.setHidden(!stoppable);
+        self.add_foot(&[&stop, &spacer(mtm), &close]);
+        views
+    }
+
+    fn update(&self, views: &Views, look: &Look, motion: Option<Motion>) {
+        let mut lines: Vec<&str> = look.failure.iter().chain(&look.lines).map(|line| line.as_str()).collect();
+        if let Some(head) = &views.head {
+            head.tile.show(look.eye, motion);
+            head.title.setStringValue(&text(&look.title));
+            head.says.setStringValue(&text(&look.says));
+            let bad = look.tint == Tint::Red;
+            let color = if bad { NSColor::systemRedColor() } else { NSColor::secondaryLabelColor() };
+            head.says.setTextColor(Some(&color));
+        } else if matches!(look.page, Page::Join { .. }) && !look.says.is_empty() {
+            lines.insert(0, &look.says);
+        }
+        show_lines(&views.lines, &lines);
+
+        match (&views.page, &look.page) {
+            (PageViews::Space(views), Page::Space(controls)) => update_space(views, controls),
+            (PageViews::Joining(views), Page::Joining { code, until, .. }) => {
+                self.ivars().window.setTitle(&text(&look.title));
+                views.code.setStringValue(&text(if code.is_empty() { "– – –" } else { code }));
+                views.until.setStringValue(&until.map(date).unwrap_or_default());
+            }
+            _ => {}
+        }
+    }
+
+    pub fn open_addresses(&self) {
+        let mtm = self.mtm();
+        let lan = self.ivars().controls.borrow().as_ref().is_none_or(|c| c.lan);
+        if lan || self.ivars().sheet.borrow().is_some() {
+            return;
+        }
+        let window = window(SHEET_WIDTH, NSWindowStyleMask::Titled, mtm);
+        let title = label("Addresses", mtm);
+        title.setFont(Some(&NSFont::boldSystemFontOfSize(NSFont::systemFontSize())));
+        let list = column(mtm);
+        let inner = SHEET_WIDTH - 2.0 * MARGIN;
+        let scroll = scrolling(&list, inner, mtm);
+        sized(&scroll, Some(inner), Some(118.0));
+        let back = framed(&scroll, mtm);
+        let field = field("", "198.51.100.0/24", "New address", 160.0, mtm);
+        unsafe {
+            field.setTarget(Some(self));
+            field.setAction(Some(sel!(addAddress:)));
+        }
+        let add = button("Add", self, sel!(addAddress:), mtm);
+        let done = button("Done", self, sel!(closeAddresses:), mtm);
+        // Return adds, so it can't be this one's too, which would make it blue.
+        done.setBezelColor(Some(&NSColor::controlAccentColor()));
+        done.setKeyEquivalent(ns_string!("\u{1b}"));
+        let foot = stack(NSUserInterfaceLayoutOrientation::Horizontal, &[&field, &add, &spacer(mtm), &done], 8.0, mtm);
+        let lines = wrapping(mtm);
+        let all = column(mtm);
+        all.setEdgeInsets(insets(MARGIN, MARGIN, MARGIN, MARGIN));
+        all.setSpacing(10.0);
+        let views: [&NSView; 4] = [&title, &back, &lines, &foot];
+        for view in views {
+            all.addArrangedSubview(view);
+            fill_width(&all, view, 0.0);
+        }
+        sized(&all, Some(SHEET_WIDTH), None);
+        window.setContentView(Some(&all));
+        self.ivars().sheet.replace(Some(Sheet { window: window.clone(), list, lines, field, rules: vec![] }));
+        app().with_look(|look| self.update_sheet(look));
+        self.ivars().window.beginSheet_completionHandler(&window, None);
+    }
+
+    fn update_sheet(&self, look: &Look) {
+        let mtm = self.mtm();
+        let rules = self.rules();
+        let mut sheet = self.ivars().sheet.borrow_mut();
+        let Some(sheet) = sheet.as_mut() else { return };
+        show_lines(&sheet.lines, &look.failure.iter().map(|line| line.as_str()).collect::<Vec<_>>());
+        if sheet.rules == rules && !rules.is_empty() {
+            return;
+        }
+        // One more than before is the one typed in.
+        if rules.len() > sheet.rules.len() && look.failure.is_none() {
+            sheet.field.setStringValue(ns_string!(""));
+        }
+        empty(&sheet.list);
+        for (i, rule) in rules.iter().enumerate() {
+            let tag = RULE + i as isize;
+            let popup = self.popup(tag, &rule.prefix, RULES.iter().map(|(_, label)| (*label, true)));
+            let picked = RULES.iter().position(|(action, _)| *action == rule.action());
+            popup.selectItemAtIndex(picked.map_or(-1, |i| i as isize));
+            let remove = button("−", self, sel!(removeAddress:), mtm);
+            remove.setBordered(false);
+            remove.setTag(tag);
+            named(&remove, &format!("Remove {}", rule.prefix));
+            let row = row(&label(&rule.prefix, mtm), &[&popup, &remove], mtm);
+            sheet.list.addArrangedSubview(&row);
+            fill_width(&sheet.list, &row, 0.0);
+        }
+        sheet.rules = rules;
+    }
+
+    /// As high as what it holds, or as the screen allows, its top left in place.
+    fn fit(&self) {
+        let Ivars { window, column, .. } = self.ivars();
+        column.layoutSubtreeIfNeeded();
+        let mut content = NSRect::new(NSPoint::ZERO, NSSize::new(WIDTH, column.fittingSize().height));
+        let was = window.frame();
+        let mut frame = window.frameRectForContentRect(content);
+        if let Some(screen) = window.screen() {
+            let over = frame.size.height - screen.visibleFrame().size.height;
+            content.size.height -= over.max(0.0);
+            frame = window.frameRectForContentRect(content);
+        }
+        if was.size != frame.size {
+            frame.origin = NSPoint::new(was.origin.x, was.origin.y + was.size.height - frame.size.height);
+            window.setFrame_display(frame, true);
+        }
+    }
+
+    fn add(&self, view: &NSView, space_after: f64) {
+        let column = &self.ivars().column;
+        column.addArrangedSubview(view);
+        column.setCustomSpacing_afterView(space_after, view);
+    }
+
+    fn add_group(&self, rows: &[Retained<NSStackView>]) {
+        let group = group(rows, self.mtm());
+        self.add(&group, 14.0);
+        fill_width(&self.ivars().column, &group, 0.0);
+    }
+
+    fn add_title(&self, title: &str) {
+        let title = label(title, self.mtm());
+        title.setFont(Some(&NSFont::systemFontOfSize_weight(12.0, unsafe { NSFontWeightSemibold })));
+        title.setTextColor(Some(&NSColor::secondaryLabelColor()));
+        self.add(&title, 6.0);
+        fill_width(&self.ivars().column, &title, 4.0);
+    }
+
+    fn add_foot(&self, views: &[&NSView]) {
+        let foot = stack(NSUserInterfaceLayoutOrientation::Horizontal, views, 8.0, self.mtm());
+        self.add(&foot, 0.0);
+        fill_width(&self.ivars().column, &foot, 0.0);
+    }
+
+    fn switch(&self, tag: isize, name: &str, size: NSControlSize) -> Retained<NSSwitch> {
+        let switch = NSSwitch::new(self.mtm());
+        switch.setControlSize(size);
+        switch.setTag(tag);
+        named(&switch, name);
+        unsafe {
+            switch.setTarget(Some(self));
+            switch.setAction(Some(sel!(toggled:)));
+        }
+        switch
+    }
+
+    fn popup<'a>(&self, tag: isize, name: &str, items: impl Iterator<Item = (&'a str, bool)>) -> Retained<NSPopUpButton> {
+        let popup = NSPopUpButton::new(self.mtm());
+        popup.setAutoenablesItems(false);
+        popup.setTag(tag);
+        named(&popup, name);
+        add_items(&popup, items);
+        unsafe {
+            popup.setTarget(Some(self));
+            popup.setAction(Some(sel!(picked:)));
+        }
+        let widest = popup.widthAnchor().constraintLessThanOrEqualToConstant(190.0);
+        widest.setActive(true);
+        popup
+    }
+
+    #[cfg(debug_assertions)]
+    pub fn on_screen(&self) -> Retained<NSWindow> {
+        let sheet = self.ivars().sheet.borrow();
+        sheet.as_ref().map_or(&self.ivars().window, |sheet| &sheet.window).clone()
+    }
+}
+
+fn update_space(views: &SpaceViews, controls: &Controls) {
+    let tunnel = !controls.lan;
+    set(&views.on, controls.on);
+    views.mode.setSelectedSegment(controls.lan.into());
+    // Without an exit there is only LAN to pick.
+    views.mode.setEnabled_forSegment(!controls.exits.is_empty() || tunnel, 0);
+    select(&views.exit, controls.exits.iter().position(|exit| *exit == controls.exit));
+    views.exit.setEnabled(tunnel && !controls.exits.is_empty());
+    select(&views.split_tunnel, SPLIT_TUNNELS.iter().position(|(name, _)| *name == controls.split_tunnel));
+    views.split_tunnel.setEnabled(tunnel);
+    let count = if controls.rules.is_empty() { "None".into() } else { controls.rules.len().to_string() };
+    let color = if tunnel { NSColor::secondaryLabelColor() } else { NSColor::disabledControlTextColor() };
+    let font = NSFont::systemFontOfSize(NSFont::systemFontSize());
+    views.addresses.setAttributedTitle(&styled(&format!("{count}  ›"), &color, &font));
+    views.addresses.setEnabled(tunnel);
+    for ((line, popup), relay) in views.relays.iter().zip(&controls.relays) {
+        let transport = relay.transports.iter().position(|t| t.transport == relay.picked);
+        select(popup, Some(transport.map_or(0, |i| i + 2)));
+        line.setHidden(relay.link == Link::Off);
+        let (dot, says) = match &relay.link {
+            Link::Off => continue,
+            Link::Up(says) => (NSColor::systemGreenColor(), says.as_str()),
+            Link::Down => (NSColor::systemRedColor(), "no answer"),
+        };
+        let small = NSFont::monospacedDigitSystemFontOfSize_weight(11.5, unsafe { NSFontWeightRegular });
+        let dot = styled("● ", &dot, &NSFont::systemFontOfSize(8.0));
+        let text = NSMutableAttributedString::from_attributed_nsstring(&dot);
+        text.appendAttributedString(&styled(says, &NSColor::secondaryLabelColor(), &small));
+        line.setAttributedStringValue(&text);
+    }
+    // Off as they show in LAN, where neither applies.
+    set(&views.kill_switch, controls.kill_switch && tunnel);
+    views.kill_switch.setEnabled(tunnel);
+    set(&views.allow_lan, controls.allow_lan && tunnel);
+    views.allow_lan.setEnabled(tunnel);
+    set(&views.connect_on_boot, controls.connect_on_boot);
+    views.tunnel_only.iter().for_each(|name| grey(name, !tunnel));
+}
