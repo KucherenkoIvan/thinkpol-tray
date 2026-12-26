@@ -23,6 +23,9 @@ const ACTION_TIMEOUT: Duration = Duration::from_secs(60);
 const RETRY_AFTER: Duration = Duration::from_secs(2);
 /// The service's own way up, from the start socket's answer to its first call.
 const START_TIMEOUT: Duration = Duration::from_secs(20);
+/// After this the start socket is asked once more: a start that came while the
+/// service was still ending is answered "ok" and lost.
+const START_AGAIN_AFTER: Duration = Duration::from_secs(3);
 /// The system learns of a new member of the group within seconds.
 const REFUSED_RETRY_AFTER: Duration = Duration::from_secs(10);
 const MAX_MESSAGE: usize = 4 << 20;
@@ -135,22 +138,33 @@ pub async fn quit(socket: &Path) -> Result<(), Failure> {
 
 /// Starts a service that is down, and returns once it takes connections.
 pub async fn start(start_socket: &Path, socket: &Path) -> Result<(), Failure> {
-    let answer = async {
-        let mut stream = UnixStream::connect(start_socket).await.map_err(|e| match e.kind() {
-            ErrorKind::PermissionDenied => Failure::NotInGroup,
-            ErrorKind::NotFound if !socket.exists() => Failure::NotInstalled,
-            _ => Failure::Stopped,
-        })?;
-        let mut answer = vec![];
-        let read = (&mut stream).take(1024).read_to_end(&mut answer).await;
-        read.map_err(|_| Failure::NotStarting(String::new()))?;
-        started(&answer)?;
-        while UnixStream::connect(socket).await.is_err_and(|e| e.kind() != ErrorKind::PermissionDenied) {
-            sleep(Duration::from_millis(200)).await;
+    let start = async {
+        ask_to_start(start_socket, socket).await?;
+        if timeout(START_AGAIN_AFTER, taking_connections(socket)).await.is_err() {
+            ask_to_start(start_socket, socket).await?;
+            taking_connections(socket).await;
         }
         Ok(())
     };
-    timeout(START_TIMEOUT, answer).await.unwrap_or(Err(Failure::NotStarting(String::new())))
+    timeout(START_TIMEOUT, start).await.unwrap_or(Err(Failure::NotStarting(String::new())))
+}
+
+async fn ask_to_start(start_socket: &Path, socket: &Path) -> Result<(), Failure> {
+    let mut stream = UnixStream::connect(start_socket).await.map_err(|e| match e.kind() {
+        ErrorKind::PermissionDenied => Failure::NotInGroup,
+        ErrorKind::NotFound if !socket.exists() => Failure::NotInstalled,
+        _ => Failure::Stopped,
+    })?;
+    let mut answer = vec![];
+    let read = (&mut stream).take(1024).read_to_end(&mut answer).await;
+    read.map_err(|_| Failure::NotStarting(String::new()))?;
+    started(&answer)
+}
+
+async fn taking_connections(socket: &Path) {
+    while UnixStream::connect(socket).await.is_err_and(|e| e.kind() != ErrorKind::PermissionDenied) {
+        sleep(Duration::from_millis(200)).await;
+    }
 }
 
 fn started(answer: &[u8]) -> Result<(), Failure> {

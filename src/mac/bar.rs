@@ -111,6 +111,10 @@ impl Bar {
         if let Some(says) = &*self.ivars().says.borrow() {
             says.setAttributedTitle(Some(&says_line(&look.says, look.tint == Tint::Red)));
         }
+        // A menu that never had an item isn't sure to open.
+        if let Some(menu) = self.ivars().item.menu(mtm).filter(|menu| menu.numberOfItems() == 0) {
+            self.fill(&menu, look);
+        }
         let Some(button) = self.ivars().item.button(mtm) else { return };
         let label = [&look.title, &look.says].map(|t| t.as_str()).join(", ");
         button.setToolTip(Some(&text(label.trim_end_matches(", "))));

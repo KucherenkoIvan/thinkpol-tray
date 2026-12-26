@@ -288,7 +288,10 @@ fn a_link_opens_the_form_and_the_joining_goes_to_its_end() {
     assert_eq!(model.look().page, Page::Join { has_link: true });
     assert!(!model.follow_join());
 
+    model.failed(&Failure::Refused("bad_link".into()));
+    assert_eq!(model.look().failure.as_deref(), Some("Not a whole link"));
     model.joining(progress(JoinState::Connecting));
+    assert_eq!(model.look().failure, None);
     assert!(model.follow_join() && !model.follow_join());
     model.heard(Ok(joining), at(1));
     assert_eq!(model.join_moved(progress(JoinState::Waiting)), None);
@@ -373,6 +376,18 @@ fn quitting_asks_by_what_it_ends() {
     // A server isn't the app's to end, nor is one that isn't there.
     assert!(!hearing(&scene("server").unwrap().status).can_quit_service());
     assert_eq!((Model::new(None).quit_question(), Model::new(None).can_quit_service()), (None, false));
+}
+
+#[test]
+fn a_refused_quit_says_what_is_still_there() {
+    let says = |code: &str| {
+        let mut model = hearing(&connected());
+        model.quit_failed(&Failure::Refused(code.into()));
+        model.look().failure.unwrap()
+    };
+    assert_eq!(says("kill_switch_not_enforced:remove_failed"), "Couldn’t quit: the kill switch is still on");
+    assert_eq!(says("host_not_restored:routes, dns"), "Couldn’t quit: disconnected, but not all put back");
+    assert_eq!(says("not_running"), "Couldn’t quit: Not running");
 }
 
 #[test]

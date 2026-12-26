@@ -6,6 +6,7 @@ mod service;
 mod standin;
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
@@ -177,6 +178,22 @@ fn the_start_socket_starts_the_service_or_says_why_not() {
         assert_eq!(start(&start_at, &socket).await, Ok(()));
         let mut heard = watching(&socket);
         until(&mut heard, is_in(Tunnel::Stopped)).await;
+    });
+}
+
+#[test]
+fn a_start_lost_while_the_service_was_ending_is_asked_for_again() {
+    run(async {
+        let folder = Folder::new("again");
+        let (start_at, socket) = (folder.start_socket(), folder.socket());
+        let (service, serves_at) = (stand_in("disconnected"), socket.clone());
+        let asked = AtomicU32::new(0);
+        let _starts = start_socket(&start_at, "ok", move || {
+            if asked.fetch_add(1, Ordering::Relaxed) == 1 {
+                service.serve(&serves_at);
+            }
+        });
+        assert_eq!(start(&start_at, &socket).await, Ok(()));
     });
 }
 

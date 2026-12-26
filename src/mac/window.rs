@@ -181,7 +181,10 @@ struct Sheet {
     list: Retained<Column>,
     lines: Retained<NSTextField>,
     field: Retained<NSTextField>,
+    /// The address last added, back in the field if it is refused.
+    added: Option<String>,
     rules: Vec<AddressRule>,
+    failure: Option<String>,
 }
 
 pub struct Ivars {
@@ -244,9 +247,18 @@ define_class!(
 
         #[unsafe(method(addAddress:))]
         fn add_address(&self, _: &AnyObject) {
-            let Some(prefix) = self.new_address() else { return };
             let mut rules = self.rules();
-            rules.push(AddressRule { prefix, action: AddressAction::Direct.into() });
+            {
+                let mut sheet = self.ivars().sheet.borrow_mut();
+                let Some(sheet) = sheet.as_mut() else { return };
+                let prefix = typed(&sheet.field);
+                if prefix.is_empty() {
+                    return;
+                }
+                sheet.field.setStringValue(ns_string!(""));
+                sheet.added = Some(prefix.clone());
+                rules.push(AddressRule { prefix, action: AddressAction::Direct.into() });
+            }
             app().act(Action::AddressRules(rules));
         }
 
@@ -388,11 +400,6 @@ impl Window {
 
     fn rules(&self) -> Vec<AddressRule> {
         self.ivars().controls.borrow().as_ref().map(|c| c.rules.clone()).unwrap_or_default()
-    }
-
-    fn new_address(&self) -> Option<String> {
-        let sheet = self.ivars().sheet.borrow();
-        Some(typed(&sheet.as_ref()?.field)).filter(|address| !address.is_empty())
     }
 
     fn build(&self, look: &Look) {
@@ -657,7 +664,15 @@ impl Window {
         }
         sized(&all, Some(SHEET_WIDTH), None);
         window.setContentView(Some(&all));
-        self.ivars().sheet.replace(Some(Sheet { window: window.clone(), list, lines, field, rules: vec![] }));
+        self.ivars().sheet.replace(Some(Sheet {
+            window: window.clone(),
+            list,
+            lines,
+            field,
+            added: None,
+            rules: vec![],
+            failure: None,
+        }));
         app().with_look(|look| self.update_sheet(look));
         self.ivars().window.beginSheet_completionHandler(&window, None);
     }
@@ -668,13 +683,15 @@ impl Window {
         let mut sheet = self.ivars().sheet.borrow_mut();
         let Some(sheet) = sheet.as_mut() else { return };
         show_lines(&sheet.lines, &look.failure.iter().map(|line| line.as_str()).collect::<Vec<_>>());
-        if sheet.rules == rules && !rules.is_empty() {
+        if sheet.rules == rules && sheet.failure == look.failure {
             return;
         }
-        // One more than before is the one typed in.
-        if rules.len() > sheet.rules.len() && look.failure.is_none() {
-            sheet.field.setStringValue(ns_string!(""));
+        if look.failure.is_some()
+            && let Some(added) = sheet.added.take()
+        {
+            sheet.field.setStringValue(&text(&added));
         }
+        sheet.failure = look.failure.clone();
         empty(&sheet.list);
         for (i, rule) in rules.iter().enumerate() {
             let tag = RULE + i as isize;

@@ -1,5 +1,6 @@
 //! Pictures of the app for its maker, light and dark, drawn from inside it:
-//! `--shot PATH OF`, where OF is "window", "addresses", "quit" or a link.
+//! `--shot PATH OF`, where OF is "window", "addresses", "quit" or a link; or
+//! "closed", which draws nothing and leaves the app running without its window.
 //! Debug builds only.
 
 use std::path::{Path, PathBuf};
@@ -46,6 +47,9 @@ impl Shot {
     pub fn take(&self, app: &App) {
         seem_in_front();
         pause(700);
+        if self.of == "closed" {
+            return app.close_window();
+        }
         if self.of.starts_with("thinkpol://") {
             app.link_opened(self.of.clone());
         }

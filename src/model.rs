@@ -249,7 +249,14 @@ impl Model {
     }
 
     pub fn quit_failed(&mut self, failure: &Failure) {
-        self.failure = Some(format!("Couldn’t quit: {}", failure_text(failure)));
+        let code = if let Failure::Refused(code) = failure { code.split(':').next() } else { None };
+        let why = match code {
+            // As a problem this code says the opposite.
+            Some("kill_switch_not_enforced") => "the kill switch is still on".into(),
+            Some("host_not_restored") => "disconnected, but not all put back".into(),
+            _ => failure_text(failure),
+        };
+        self.failure = Some(format!("Couldn’t quit: {why}"));
     }
 
     /// What was only for the window goes with it.
@@ -274,7 +281,7 @@ impl Model {
 
     /// The service took the link.
     pub fn joining(&mut self, progress: JoinProgress) {
-        self.link = None;
+        (self.link, self.failure) = (None, None);
         self.join = Some(progress);
     }
 
