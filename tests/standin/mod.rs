@@ -224,6 +224,8 @@ impl State {
                 let set = |s: &mut State, node_id: String, transport: String| {
                     for relay in s.status.relays.iter_mut().filter(|r| r.node_id == node_id) {
                         relay.picked = transport.clone();
+                        // They come in the order they are tried.
+                        relay.transports.sort_by_key(|t| t.transport != transport);
                     }
                 };
                 (format!("{node_id} {transport}"), Box::new(move |s| set(s, node_id, transport)))

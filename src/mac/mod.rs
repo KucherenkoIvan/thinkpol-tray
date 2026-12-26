@@ -166,10 +166,13 @@ impl App {
         });
     }
 
-    /// A refusal is read in the window, wherever the click was.
+    /// A refusal is read in the window, wherever the click was, and beside
+    /// what the service made of the click all the same.
     fn show_refusal(&self) {
         if self.ivars().window.borrow().is_none() {
             self.open_window();
+        } else {
+            self.watch(OPEN_INTERVAL);
         }
     }
 

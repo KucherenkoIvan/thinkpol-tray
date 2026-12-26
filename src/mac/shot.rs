@@ -12,7 +12,8 @@ use objc2::runtime::{AnyClass, AnyObject, Bool, Imp, Sel};
 use objc2::{AnyThread, ClassType, DefinedClass, MainThreadOnly};
 use objc2_app_kit::{
     NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSBitmapImageFileType,
-    NSBitmapImageRep, NSColor, NSDeviceRGBColorSpace, NSGraphicsContext, NSImage, NSRectFill, NSView, NSWindow,
+    NSBitmapImageRep, NSColor, NSCompositingOperation, NSDeviceRGBColorSpace, NSGraphicsContext, NSImage, NSRectFill,
+    NSRectFillUsingOperation, NSView, NSWindow,
 };
 use objc2_foundation::{NSDate, NSDictionary, NSPoint, NSRect, NSRunLoop, NSSize, NSString};
 
@@ -56,8 +57,15 @@ impl Shot {
         if let ("addresses", Some(window)) = (self.of.as_str(), app.ivars().window.borrow().clone()) {
             window.open_addresses();
         }
-        app.with_look(crate::menu::items).iter().for_each(|item| println!("{item:?}"));
         pause(1800);
+        // Some answers take their time.
+        for _ in 0..12 {
+            if app.with_look(|look| look.says != "Starting…") {
+                break;
+            }
+            pause(1000);
+        }
+        app.with_look(crate::menu::items).iter().for_each(|item| println!("{item:?}"));
         let alert = (self.of == "quit").then(|| {
             let question = app.ivars().model.borrow().quit_question().unwrap_or("(asks nothing)");
             quit_alert(question, app.mtm())
@@ -79,7 +87,9 @@ impl Shot {
                 self.path.with_file_name(format!("{name}{what}-{suffix}.png"))
             };
             let view = window.contentView().and_then(|view| unsafe { view.superview() });
-            save(&view_picture(&view.expect("a window has a frame")), &file(""));
+            let picture = view_picture(&view.expect("a window has a frame"));
+            look.performAsCurrentDrawingAppearance(&RcBlock::new(|| put_on_ground(&picture)));
+            save(&picture, &file(""));
             let icon = app.with_look(Bar::picture);
             let draw = RcBlock::new(|| save(&icon_picture(&icon, dark), &file("-icon")));
             look.performAsCurrentDrawingAppearance(&draw);
@@ -92,6 +102,15 @@ fn view_picture(view: &NSView) -> Retained<NSBitmapImageRep> {
     let picture = view.bitmapImageRepForCachingDisplayInRect(view.bounds()).expect("the window has a size");
     view.cacheDisplayInRect_toBitmapImageRep(view.bounds(), &picture);
     picture
+}
+
+/// An alert is of glass, which a picture has nothing behind.
+fn put_on_ground(picture: &NSBitmapImageRep) {
+    NSGraphicsContext::saveGraphicsState_class();
+    NSGraphicsContext::setCurrentContext(NSGraphicsContext::graphicsContextWithBitmapImageRep(picture).as_deref());
+    NSColor::windowBackgroundColor().setFill();
+    NSRectFillUsingOperation(NSRect::new(NSPoint::ZERO, picture.size()), NSCompositingOperation::DestinationOver);
+    NSGraphicsContext::restoreGraphicsState_class();
 }
 
 /// The menu bar's icon, eight times its size, on a bar's ground.

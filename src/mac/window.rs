@@ -107,7 +107,7 @@ impl Tile {
 #[derive(PartialEq)]
 enum Shape {
     Nothing,
-    Space { exits: Vec<String>, relays: Vec<Relay> },
+    Space { exits: Vec<String>, other_exit: Option<String>, relays: Vec<Relay> },
     Join { has_link: bool },
     Joining { stoppable: bool },
 }
@@ -118,7 +118,11 @@ impl Shape {
             Page::Nothing => Shape::Nothing,
             Page::Space(controls) => {
                 let bare = |r: &Relay| Relay { picked: String::new(), link: Link::Off, ..r.clone() };
-                Shape::Space { exits: controls.exits.clone(), relays: controls.relays.iter().map(bare).collect() }
+                Shape::Space {
+                    exits: controls.exits.clone(),
+                    other_exit: other_exit(controls),
+                    relays: controls.relays.iter().map(bare).collect(),
+                }
             }
             Page::Join { has_link } => Shape::Join { has_link: *has_link },
             Page::Joining { stoppable, .. } => Shape::Joining { stoppable: *stoppable },
@@ -462,9 +466,7 @@ impl Window {
         };
         named(&mode, "Mode");
         let exit = self.popup(EXIT, "Exit", controls.exits.iter().map(|e| (e.as_str(), true)));
-        if controls.exits.is_empty() {
-            add_items(&exit, [("None", false)].into_iter());
-        }
+        add_items(&exit, other_exit(controls).iter().map(|other| (other.as_str(), false)));
         let split_tunnels = SPLIT_TUNNELS.iter().map(|(_, label)| (*label, true));
         let split_tunnel = self.popup(SPLIT_TUNNEL, "Through the tunnel", split_tunnels);
         let addresses = button("", self, sel!(openAddresses:), mtm);
@@ -792,6 +794,12 @@ impl Window {
     }
 }
 
+/// What the exit is when it is none of those to pick, as the last item.
+fn other_exit(controls: &Controls) -> Option<String> {
+    let other = if controls.exit.is_empty() { "None" } else { &controls.exit };
+    (!controls.exits.contains(&controls.exit)).then(|| other.into())
+}
+
 fn update_space(views: &SpaceViews, controls: &Controls) {
     let tunnel = !controls.lan;
     set(&views.on, controls.on);
@@ -799,7 +807,7 @@ fn update_space(views: &SpaceViews, controls: &Controls) {
     // Without an exit there is only LAN to pick.
     views.mode.setEnabled_forSegment(!controls.exits.is_empty() || tunnel, 0);
     let exit = controls.exits.iter().position(|exit| *exit == controls.exit);
-    select(&views.exit, exit.or(controls.exits.is_empty().then_some(0)));
+    select(&views.exit, exit.or(Some(controls.exits.len())));
     views.exit.setEnabled(tunnel && !controls.exits.is_empty());
     select(&views.split_tunnel, SPLIT_TUNNELS.iter().position(|(name, _)| *name == controls.split_tunnel));
     views.split_tunnel.setEnabled(tunnel);

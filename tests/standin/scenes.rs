@@ -10,7 +10,7 @@ use crate::service::api::{
 
 /// Also: "stopped" and "not starting", which only a start socket plays, and
 /// "not installed", which nothing does.
-pub const SCENES: [&str; 20] = [
+pub const SCENES: [&str; 21] = [
     "connected",
     "disconnected",
     "connecting",
@@ -27,6 +27,7 @@ pub const SCENES: [&str; 20] = [
     "problems",
     "exit silent",
     "no exit",
+    "no exit in use",
     "retrying",
     "removed",
     "server",
@@ -65,6 +66,7 @@ pub fn scene(name: &str) -> Option<State> {
             });
         }
         "exit silent" => down(status, "exit_no_handshake"),
+        "no exit in use" => status.exit.clear(),
         "no exit" => {
             status.exits.clear();
             status.exit.clear();

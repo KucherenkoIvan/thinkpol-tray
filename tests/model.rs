@@ -66,6 +66,7 @@ fn every_scene_has_its_eye() {
         ("problems", Open, Plain),
         ("exit silent", Alarm, Red),
         ("no exit", Open, Plain),
+        ("no exit in use", Open, Plain),
         ("retrying", Alarm, Red),
         ("removed", Shut, Plain),
         ("server", Open, Plain),
@@ -129,7 +130,7 @@ fn a_tunnel_just_up_connects_until_a_server_had_its_time_to_answer() {
 }
 
 #[test]
-fn a_click_shows_until_the_answer_and_a_refused_one_goes_back() {
+fn a_click_shows_until_the_service_says_what_became_of_it() {
     let mut model = hearing(&connected());
     let id = model.begin(Action::KillSwitch(false));
     assert!(!controls(&model.look()).kill_switch);
@@ -140,9 +141,12 @@ fn a_click_shows_until_the_answer_and_a_refused_one_goes_back() {
     assert!(!controls(&model.look()).kill_switch);
 
     model.done(id, Err(Failure::Refused("kill_switch_not_enforced:apply_failed".into())), at(2));
-    let look = model.look();
-    assert!(controls(&look).kill_switch);
-    assert_eq!(look.failure.as_deref(), Some("Kill switch not in place"));
+    assert_eq!(model.look().failure.as_deref(), Some("Kill switch not in place"));
+    // Kept or not is for the next status to say.
+    assert!(!controls(&model.look()).kill_switch);
+    model.heard(Ok(connected()), at(2));
+    assert!(controls(&model.look()).kill_switch);
+    assert_eq!(model.look().failure.as_deref(), Some("Kill switch not in place"));
 
     let mut off = connected();
     off.kill_switch.as_mut().unwrap().on = false;

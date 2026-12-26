@@ -144,7 +144,9 @@ pub struct Model {
     /// The app was opened, which starts a service that is down.
     opening: bool,
     starting: bool,
-    pending: Vec<(u32, Action)>,
+    /// What was clicked and isn't answered, and then without its number what
+    /// was refused: the service may have kept it, which its next status says.
+    pending: Vec<(Option<u32>, Action)>,
     last_id: u32,
     failure: Option<String>,
 
@@ -192,6 +194,7 @@ impl Model {
     /// Takes what the service's stream brings. True: start the service.
     pub fn heard(&mut self, answer: Result<Status, Failure>, now: SystemTime) -> bool {
         let opening = std::mem::take(&mut self.opening);
+        self.pending.retain(|(id, _)| id.is_some());
         match answer {
             Ok(status) => {
                 let was_up = self.status().is_none_or(|s| s.tunnel() == Tunnel::Running);
@@ -232,12 +235,14 @@ impl Model {
     pub fn begin(&mut self, action: Action) -> u32 {
         self.failure = None;
         self.last_id += 1;
-        self.pending.push((self.last_id, action));
+        self.pending.push((Some(self.last_id), action));
         self.last_id
     }
 
     pub fn done(&mut self, id: u32, result: Result<Status, Failure>, now: SystemTime) {
-        self.pending.retain(|(pending, _)| *pending != id);
+        for (pending, _) in self.pending.iter_mut().filter(|(pending, _)| *pending == Some(id)) {
+            *pending = None;
+        }
         match result {
             Ok(status) => drop(self.heard(Ok(status), now)),
             Err(failure) => self.failed(&failure),
