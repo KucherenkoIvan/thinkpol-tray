@@ -22,7 +22,7 @@ use super::bar::styled;
 use super::controls::*;
 use super::eye::{self, Place};
 use super::{app, on_main, resolved, text};
-use crate::menu::{Command, SPLIT_TUNNELS};
+use crate::menu::{ALLOW, Command, SPLIT_TUNNELS};
 use crate::model::{Controls, Eye, Link, Look, Motion, Page, Relay, Tint, machine_name};
 use crate::service::Action;
 use crate::service::api::{AddressAction, AddressRule, JoinRequest, RouteScope};
@@ -107,6 +107,7 @@ impl Tile {
 #[derive(PartialEq)]
 enum Shape {
     Nothing,
+    NotAllowed,
     Space { exits: Vec<String>, other_exit: Option<String>, relays: Vec<Relay> },
     Join { has_link: bool },
     Joining,
@@ -116,6 +117,7 @@ impl Shape {
     fn of(page: &Page) -> Shape {
         match page {
             Page::Nothing => Shape::Nothing,
+            Page::NotAllowed => Shape::NotAllowed,
             Page::Space(controls) => {
                 let bare = |r: &Relay| Relay { picked: String::new(), link: Link::Off, ..r.clone() };
                 Shape::Space {
@@ -304,6 +306,11 @@ define_class!(
             }
         }
 
+        #[unsafe(method(allow:))]
+        fn allow(&self, _: &AnyObject) {
+            app().command(Command::Allow);
+        }
+
         #[unsafe(method(stopJoining:))]
         fn stop_joining(&self, _: &AnyObject) {
             app().command(Command::StopJoin);
@@ -424,6 +431,11 @@ impl Window {
                 let head = self.head(None);
                 (Some(head), PageViews::Nothing)
             }
+            Page::NotAllowed => {
+                let allow = button(ALLOW, self, sel!(allow:), mtm);
+                allow.setKeyEquivalent(ns_string!("\r"));
+                (Some(self.head(Some(&allow))), PageViews::Nothing)
+            }
             Page::Space(controls) => {
                 let on: Retained<NSSwitch> = self.switch(CONNECTED, "Connected", NSControlSize::Large);
                 (Some(self.head(Some(&on))), PageViews::Space(self.space(on, controls)))
@@ -438,14 +450,14 @@ impl Window {
         self.ivars().views.replace(Some(Views { head, lines, page }));
     }
 
-    fn head(&self, on: Option<&NSSwitch>) -> Head {
+    fn head(&self, control: Option<&NSView>) -> Head {
         let mtm = self.mtm();
         let head = Head { tile: Tile::new(mtm), title: label("", mtm), says: label("", mtm) };
         head.title.setFont(Some(&NSFont::boldSystemFontOfSize(15.0)));
         head.says.setFont(Some(&NSFont::systemFontOfSize(12.0)));
         let texts = two_lines(&head.title, &head.says, mtm);
         let mut views: Vec<&NSView> = vec![&head.tile, &texts];
-        views.extend(on.map(|on| -> &NSView { on }));
+        views.extend(control);
         let row = stack(NSUserInterfaceLayoutOrientation::Horizontal, &views, 12.0, mtm);
         self.add(&row, 14.0);
         fill_width(&self.ivars().column, &row, 4.0);

@@ -68,6 +68,8 @@ pub struct Look {
 pub enum Page {
     /// Nothing to control: no service, or a server.
     Nothing,
+    /// The user may not use the service, until an administrator allows it.
+    NotAllowed,
     Space(Controls),
     /// The form; has_link when a link was opened.
     Join {
@@ -135,6 +137,14 @@ impl Notice {
     }
 }
 
+/// How an administrator answered the system's question.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Answer {
+    Allowed,
+    Cancelled,
+    Failed,
+}
+
 enum Service {
     /// Not heard from since the app was opened, or on its way up.
     Looking,
@@ -199,7 +209,9 @@ impl Model {
 
     /// Takes what the service's stream brings. True: start the service.
     pub fn heard(&mut self, answer: Result<Status, Failure>, now: SystemTime) -> bool {
-        let opening = std::mem::take(&mut self.opening);
+        // A service that is down can't be told from one that refuses this user.
+        let opening = self.opening;
+        self.opening &= answer == Err(Failure::NotInGroup);
         self.pending.retain(|(id, _)| id.is_some());
         match answer {
             Ok(status) => {
@@ -264,6 +276,13 @@ impl Model {
 
     pub fn failed(&mut self, failure: &Failure) {
         self.failure = Some(failure_text(failure));
+    }
+
+    pub fn asked_to_allow(&mut self, answer: Answer) {
+        self.failure = (answer == Answer::Failed).then(|| "Couldn’t allow this user".into());
+        if answer == Answer::Allowed {
+            self.service = Service::Looking;
+        }
     }
 
     pub fn quit_failed(&mut self, failure: &Failure) {
@@ -413,6 +432,9 @@ impl Model {
         };
         match &self.service {
             Service::Looking => nothing(Eye::Busy, "Starting…".into()),
+            Service::Failed(Failure::NotInGroup) => {
+                Look { page: Page::NotAllowed, ..nothing(Eye::Shut, failure_text(&Failure::NotInGroup)) }
+            }
             Service::Failed(failure) => nothing(Eye::Shut, failure_text(failure)),
             Service::Answers(status) if status.mode() == Mode::Server => {
                 let serves = status.tunnel() == Tunnel::Serving && !is_down(status);
