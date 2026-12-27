@@ -764,7 +764,7 @@ fn saying(code: &str) -> String {
         "split_tunnel_unavailable" => "The space can’t do this split tunnel",
         "start_failed" => "Can’t connect",
         "transport_not_allowed" => "A transport isn’t in config.json",
-        "transport_plugin_down" => "A transport doesn’t run",
+        "transport_plugin_down" => "A transport plugin doesn’t run",
         "unknown_exit" => "Exit no longer offered",
         _ => {
             let text = name.replace('_', " ");
