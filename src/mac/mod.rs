@@ -1,6 +1,7 @@
 //! The app on the Mac. Everything here runs on the main thread, but for the
 //! calls to the service, which end back on it.
 
+mod allow;
 mod bar;
 mod controls;
 pub mod eye;
@@ -33,7 +34,7 @@ use tokio::runtime::Handle;
 use tokio::task::AbortHandle;
 
 use crate::menu::Command;
-use crate::model::{Eye, Look, Model, Motion, clean, motion};
+use crate::model::{Answer, Eye, Look, Model, Motion, Page, clean, motion};
 use crate::service::{self, Action, Failure, api};
 use bar::Bar;
 use window::Window;
@@ -148,6 +149,7 @@ impl App {
         match command {
             Command::Act(action) => self.act(action),
             Command::Window => self.reopen(),
+            Command::Allow => self.allow(),
             Command::StopJoin => self.stop_join(),
             Command::Hide => self.end(),
             Command::Quit => self.quit(),
@@ -199,6 +201,23 @@ impl App {
                 }
                 Err(failure) => app.failed(&failure),
             });
+        });
+    }
+
+    fn allow(&self) {
+        // A menu that stayed open may still offer it.
+        if self.with_look(|look| look.page != Page::NotAllowed) {
+            return;
+        }
+        let answer = allow::ask(self.mtm());
+        // After the refusals that came while the question was open.
+        on_main(move |app| {
+            app.ivars().model.borrow_mut().asked_to_allow(answer);
+            if answer == Answer::Cancelled {
+                return app.render(None);
+            }
+            // Asks the service again at once.
+            app.reopen();
         });
     }
 

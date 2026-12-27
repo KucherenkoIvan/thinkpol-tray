@@ -6,7 +6,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use thinkpol_tray::{menu, model, service};
 
 use menu::{Command, Item, items};
-use model::{Controls, Eye, Link, Look, Model, Motion, Notice, Page, Tint, clean, machine_name, motion};
+use model::{Answer, Controls, Eye, Link, Look, Model, Motion, Notice, Page, Tint, clean, machine_name, motion};
 use service::api::{self, HealthLevel, JoinState, RouteScope, Status, Tunnel};
 use service::{Action, Failure};
 use standin::scenes::{SCENES, connected, no_space, scene, silent};
@@ -246,6 +246,46 @@ fn what_the_app_cant_use_is_told_apart() {
     for (i, text) in all.iter().enumerate() {
         assert!(!text.is_empty() && !all[..i].contains(text), "{all:?}");
     }
+}
+
+#[test]
+fn a_user_outside_the_group_can_be_allowed() {
+    let offers =
+        |model: &Model| items(&model.look()).iter().any(|i| matches!(i, Item::Pick { command: Command::Allow, .. }));
+    let mut model = Model::new(None);
+    assert!(!offers(&model));
+    model.heard(Err(Failure::NotInGroup), at(0));
+    assert_eq!(model.look().page, Page::NotAllowed);
+    assert!(offers(&model));
+
+    model.asked_to_allow(Answer::Failed);
+    assert!(model.look().failure.is_some() && offers(&model));
+    // An administrator may add them elsewhere all the same.
+    model.heard(Ok(connected()), at(1));
+    assert_eq!(model.look(), look(&connected()));
+
+    model.heard(Err(Failure::NotInGroup), at(2));
+    model.asked_to_allow(Answer::Failed);
+    let before = {
+        model.asked_to_allow(Answer::Cancelled);
+        model.look()
+    };
+    assert!(before.failure.is_none() && offers(&model));
+
+    model.asked_to_allow(Answer::Allowed);
+    assert_ne!(model.look().says, before.says);
+    assert!(!offers(&model));
+    model.heard(Ok(connected()), at(1));
+    assert_eq!(model.look(), look(&connected()));
+}
+
+#[test]
+fn a_service_that_was_down_starts_once_the_user_is_allowed() {
+    let mut model = Model::new(None);
+    model.heard(Err(Failure::NotInGroup), at(0));
+    model.heard(Err(Failure::NotInGroup), at(10));
+    assert!(model.heard(Err(Failure::Stopped), at(20)));
+    assert!(!model.heard(Err(Failure::Stopped), at(22)));
 }
 
 #[test]

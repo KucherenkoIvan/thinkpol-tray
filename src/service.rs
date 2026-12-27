@@ -26,7 +26,7 @@ const START_TIMEOUT: Duration = Duration::from_secs(20);
 /// After this the start socket is asked once more: a start that came while the
 /// service was still ending is answered "ok" and lost.
 const START_AGAIN_AFTER: Duration = Duration::from_secs(3);
-/// The system learns of a new member of the group within seconds.
+/// An administrator may add the user meanwhile.
 const REFUSED_RETRY_AFTER: Duration = Duration::from_secs(10);
 const MAX_MESSAGE: usize = 4 << 20;
 
