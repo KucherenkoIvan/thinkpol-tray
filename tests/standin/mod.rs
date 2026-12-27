@@ -219,16 +219,11 @@ impl State {
                 let exit = read::<api::SetExitRequest>(message).exit;
                 (exit.clone(), Box::new(|s| s.status.exit = exit))
             }
-            "SetTransport" => {
-                let api::SetTransportRequest { node_id, transport } = read(message);
-                let set = |s: &mut State, node_id: String, transport: String| {
-                    for relay in s.status.relays.iter_mut().filter(|r| r.node_id == node_id) {
-                        relay.picked = transport.clone();
-                        // They come in the order they are tried.
-                        relay.transports.sort_by_key(|t| t.transport != transport);
-                    }
-                };
-                (format!("{node_id} {transport}"), Box::new(move |s| set(s, node_id, transport)))
+            "SetTransports" => {
+                let api::SetTransportsRequest { node_id, choice } = read(message);
+                let choice = choice.unwrap_or_default();
+                let said = if choice.off { "off".into() } else { choice.order.join(" ") };
+                (format!("{node_id} {said}"), Box::new(move |s| s.set_transports(&node_id, choice)))
             }
             "SetAddressRules" => {
                 let rules = read::<api::SetAddressRulesRequest>(message).rules;
@@ -261,6 +256,18 @@ impl State {
             change(self);
         }
         self.refuse.clone()
+    }
+
+    /// Turning off the last one that is on disconnects instead.
+    fn set_transports(&mut self, node_id: &str, choice: api::TransportChoice) {
+        let is_off = |r: &api::Relay| r.choice.as_ref().is_some_and(|c| c.off);
+        if choice.off && self.status.relays.iter().all(|r| r.node_id == node_id || is_off(r)) {
+            self.status.tunnel = Tunnel::Stopped.into();
+            return;
+        }
+        for relay in self.status.relays.iter_mut().filter(|r| r.node_id == node_id) {
+            relay.choice = Some(choice.clone());
+        }
     }
 
     /// The joining gets to this state, and the machine into the space with it.

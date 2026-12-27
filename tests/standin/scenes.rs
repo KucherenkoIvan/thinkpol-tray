@@ -5,12 +5,12 @@ use std::time::{Duration, SystemTime};
 use super::State;
 use crate::service::api::{
     AddressAction, AddressRule, DataPlane, Exit, Health, HealthLevel, JoinState, KillSwitch, Link, Mode, Neighbor,
-    Reach, Relay, RelayTransport, RouteScope, Status, Tunnel,
+    Reach, Relay, RelayTransport, RouteScope, Status, TransportChoice, Tunnel,
 };
 
 /// Also: "stopped" and "not starting", which only a start socket plays, and
 /// "not installed", which nothing does.
-pub const SCENES: [&str; 22] = [
+pub const SCENES: [&str; 23] = [
     "connected",
     "disconnected",
     "connecting",
@@ -27,6 +27,7 @@ pub const SCENES: [&str; 22] = [
     "problems",
     "exit silent",
     "transport silent",
+    "transports picked",
     "no exit",
     "no exit in use",
     "retrying",
@@ -68,8 +69,18 @@ pub fn scene(name: &str) -> Option<State> {
         }
         "exit silent" => down(status, "exit_no_handshake"),
         "transport silent" => {
-            status.relays[0].picked = "reality".into();
-            status.data_plane.get_or_insert_default().neighbors[0].links[0].transport = "udp".into();
+            status.relays[0].choice = Some(TransportChoice { order: vec!["reality".into()], ..Default::default() });
+            status.data_plane.get_or_insert_default().neighbors[0].up = false;
+            status.reach.get_or_insert_default().relays_up = 1;
+        }
+        "transports picked" => {
+            let order = ["udp", "reality"].map(String::from).into();
+            status.relays[0].choice = Some(TransportChoice { order, ..Default::default() });
+            status.relays[1].choice = Some(TransportChoice { off: true, ..Default::default() });
+            let neighbors = &mut status.data_plane.get_or_insert_default().neighbors;
+            neighbors.truncate(1);
+            neighbors[0].links[0].transport = "udp".into();
+            status.reach = Some(Reach { relays: 1, relays_up: 1, ..Default::default() });
         }
         "no exit in use" => status.exit.clear(),
         "no exit" => {

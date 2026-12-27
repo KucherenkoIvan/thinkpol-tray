@@ -7,7 +7,7 @@ use thinkpol_tray::{menu, model, service};
 
 use menu::{Command, Item, items};
 use model::{Answer, Controls, Eye, Link, Look, Model, Motion, Notice, Page, Tint, clean, machine_name, motion};
-use service::api::{self, HealthLevel, JoinState, RouteScope, Status, Tunnel};
+use service::api::{self, HealthLevel, JoinState, RouteScope, Status, TransportChoice, Tunnel};
 use service::{Action, Failure};
 use standin::scenes::{SCENES, connected, no_space, scene, silent};
 
@@ -58,6 +58,7 @@ fn every_scene_has_its_eye() {
         ("problems", Open, Plain),
         ("exit silent", Alarm, Red),
         ("transport silent", Open, Plain),
+        ("transports picked", Open, Plain),
         ("no exit", Open, Plain),
         ("no exit in use", Open, Plain),
         ("retrying", Alarm, Red),
@@ -208,40 +209,83 @@ fn links_show_how_they_do_only_while_connected() {
     assert_eq!(links(&status), [Link::Off, Link::Off]);
 }
 
-#[test]
-fn a_picked_transport_that_doesnt_answer_is_said_to_once_it_had_its_time() {
-    let line = |model: &Model| controls(&model.look()).relays[0].link.clone();
-    let up = |says: &str| Link::Up(says.into());
-    let mut status = scene("transport silent").unwrap().status;
-    status.relays[0].picked.clear();
-    let mut model = hearing(&status);
-    assert_eq!(line(&model), up("udp, 14 ms"));
+fn order(names: &[&str]) -> TransportChoice {
+    TransportChoice { order: names.iter().map(|name| name.to_string()).collect(), ..Default::default() }
+}
 
-    let pick = |transport: &str| Action::Transport { node_id: "a1".into(), transport: transport.into() };
-    let id = model.begin(pick("reality"));
-    status.relays[0].picked = "reality".into();
+fn off() -> TransportChoice {
+    TransportChoice { off: true, ..Default::default() }
+}
+
+fn pick(choice: TransportChoice) -> Action {
+    Action::Transports { node_id: "a1".into(), choice }
+}
+
+#[test]
+fn picked_transports_that_dont_answer_are_said_to_once_they_had_their_time() {
+    let line = |model: &Model| controls(&model.look()).relays[0].link.clone();
+    let mut status = scene("transport silent").unwrap().status;
+    let mut model = hearing(&connected());
+
+    let id = model.begin(pick(order(&["reality"])));
     model.heard(Ok(status.clone()), at(1));
-    assert_eq!(line(&model), up("udp, 14 ms"));
+    assert_eq!(line(&model), Link::Off);
     model.done(id, Ok(status.clone()), at(1));
     model.heard(Ok(status.clone()), at(9));
-    assert_eq!(line(&model), up("udp, 14 ms"));
+    assert_eq!(line(&model), Link::Off);
     model.heard(Ok(status.clone()), at(12));
-    assert_eq!(line(&model), up("udp, 14 ms · reality: no answer"));
+    assert_eq!(line(&model), Link::Down);
 
     // A pick that was refused is not tried.
-    let id = model.begin(pick("reality"));
+    let id = model.begin(pick(order(&["tls"])));
     model.done(id, Err(Failure::Refused("unknown_transport".into())), at(13));
     model.heard(Ok(status.clone()), at(13));
-    assert_eq!(line(&model), up("udp, 14 ms · reality: no answer"));
+    assert_eq!(line(&model), Link::Down);
 
     // Picked once more, it is tried once more.
-    let id = model.begin(pick("reality"));
-    assert_eq!(line(&model), up("udp, 14 ms"));
+    let id = model.begin(pick(order(&["reality"])));
     model.done(id, Ok(status.clone()), at(20));
-    assert_eq!(line(&model), up("udp, 14 ms"));
-    status.data_plane.as_mut().unwrap().neighbors[0].links[0].transport = "reality".into();
-    model.heard(Ok(status.clone()), at(40));
-    assert_eq!(line(&model), up("reality, 14 ms"));
+    assert_eq!(line(&model), Link::Off);
+    status.data_plane.as_mut().unwrap().neighbors[0].up = true;
+    model.heard(Ok(status.clone()), at(21));
+    assert_eq!(line(&model), Link::Up("reality, 14 ms".into()));
+}
+
+#[test]
+fn a_pick_for_the_only_server_is_connecting_before_it_is_no_answer() {
+    let mut status = connected();
+    let mut model = hearing(&status);
+    let id = model.begin(pick(order(&["udp"])));
+    silent(&mut status);
+    model.done(id, Ok(status.clone()), at(1));
+    assert_eq!(model.look().says, "Connecting…");
+    model.heard(Ok(status.clone()), at(12));
+    assert_eq!(model.look().says, "No server answers");
+}
+
+#[test]
+fn a_server_that_is_off_has_no_line() {
+    let relays = controls(&look(&scene("transports picked").unwrap().status)).relays.clone();
+    assert_eq!(relays.iter().map(|r| r.choice_says()).collect::<Vec<_>>(), ["udp, reality", "Off"]);
+    assert_eq!(relays[0].link, Link::Up("udp, 14 ms".into()));
+    assert_eq!(relays[1].link, Link::Off);
+}
+
+#[test]
+fn a_click_on_a_transport_adds_it_at_the_end_or_takes_it_out() {
+    for (before, click, after, says) in [
+        (TransportChoice::default(), "udp", order(&["udp"]), "Automatic"),
+        (off(), "udp", order(&["udp"]), "Off"),
+        (order(&["udp"]), "reality", order(&["udp", "reality"]), "udp"),
+        (order(&["udp", "reality"]), "udp", order(&["reality"]), "udp, reality"),
+        (order(&["udp"]), "udp", off(), "udp"),
+    ] {
+        let mut model = hearing(&connected());
+        model.begin(pick(before));
+        let relay = controls(&model.look()).relays[0].clone();
+        assert_eq!(relay.choice_says(), says);
+        assert_eq!(relay.ticked(click), after);
+    }
 }
 
 #[test]
