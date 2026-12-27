@@ -23,7 +23,7 @@ use super::controls::*;
 use super::eye::{self, Place};
 use super::{app, on_main, resolved, text};
 use crate::menu::{ALLOW, Command, SPLIT_TUNNELS};
-use crate::model::{Controls, Eye, Link, Look, Motion, Page, Relay, Tint, machine_name};
+use crate::model::{Controls, Device, Eye, Link, Look, Motion, Page, Relay, Tint, machine_name};
 use crate::service::Action;
 use crate::service::api::{AddressAction, AddressRule, JoinRequest, RouteScope, TransportChoice};
 
@@ -151,11 +151,43 @@ struct SpaceViews {
     addresses: Retained<NSButton>,
     /// Each relay's line about its link, and its transports.
     relays: Vec<(Retained<NSTextField>, Retained<NSPopUpButton>)>,
+    devices: DeviceRows,
     kill_switch: Retained<NSSwitch>,
     allow_lan: Retained<NSSwitch>,
     connect_on_boot: Retained<NSSwitch>,
     /// The names of what doesn't apply in the mode LAN.
     tunnel_only: Vec<Retained<NSTextField>>,
+}
+
+/// The rows under the servers'. They come and go in place: building the page
+/// again would close an open menu and the sheet.
+struct DeviceRows {
+    title: Retained<NSTextField>,
+    frame: Retained<NSView>,
+    group: Retained<Column>,
+    /// How many views the servers' rows and their lines are.
+    server_views: usize,
+    /// Each device's name, and the line about its link.
+    shown: RefCell<Vec<(String, Retained<NSTextField>)>>,
+}
+
+impl DeviceRows {
+    fn show(&self, devices: &[Device]) {
+        let mut shown = self.shown.borrow_mut();
+        if !shown.iter().map(|(name, _)| name).eq(devices.iter().map(|d| &d.name)) {
+            let mtm = self.group.mtm();
+            keep_first(&self.group, self.server_views);
+            *shown = devices.iter().map(|d| (d.name.clone(), label("", mtm))).collect();
+            let rows = shown.iter().map(|(name, link)| row(&two_lines(&label(name, mtm), link, mtm), &[], mtm));
+            add_rows(&self.group, &rows.collect::<Vec<_>>(), mtm);
+        }
+        for ((_, line), device) in shown.iter().zip(devices) {
+            show_link(line, &NSColor::systemGreenColor(), &device.link);
+        }
+        let none = self.server_views == 0 && devices.is_empty();
+        self.title.setHidden(none);
+        self.frame.setHidden(none);
+    }
 }
 
 struct JoinViews {
@@ -536,10 +568,10 @@ impl Window {
             rows.push(row(&two_lines(&label(name, mtm), &link, mtm), &[&popup], mtm));
             relays.push((link, popup));
         }
-        if !rows.is_empty() {
-            self.add_title("Connections");
-            self.add_group(&rows);
-        }
+        let title = self.add_title("Connections");
+        let (frame, group) = self.add_group(&rows);
+        let server_views = group.arrangedSubviews().len();
+        let devices = DeviceRows { title, frame, group, server_views, shown: RefCell::default() };
 
         let small = |tag, name: &str| self.switch(tag, name, NSControlSize::Small);
         let kill_switch = small(KILL_SWITCH, "Kill switch");
@@ -558,6 +590,7 @@ impl Window {
             split_tunnel,
             addresses,
             relays,
+            devices,
             kill_switch,
             allow_lan,
             connect_on_boot,
@@ -755,18 +788,23 @@ impl Window {
         column.setCustomSpacing_afterView(space_after, view);
     }
 
-    fn add_group(&self, rows: &[Retained<NSStackView>]) {
-        let group = group(rows, self.mtm());
-        self.add(&group, 14.0);
-        fill_width(&self.ivars().column, &group, 0.0);
+    /// The group in its frame, and the group.
+    fn add_group(&self, rows: &[Retained<NSStackView>]) -> (Retained<NSView>, Retained<Column>) {
+        let group = column(self.mtm());
+        add_rows(&group, rows, self.mtm());
+        let frame = framed(&group, self.mtm());
+        self.add(&frame, 14.0);
+        fill_width(&self.ivars().column, &frame, 0.0);
+        (frame, group)
     }
 
-    fn add_title(&self, title: &str) {
+    fn add_title(&self, title: &str) -> Retained<NSTextField> {
         let title = label(title, self.mtm());
         title.setFont(Some(&NSFont::systemFontOfSize_weight(12.0, unsafe { NSFontWeightSemibold })));
         title.setTextColor(Some(&NSColor::secondaryLabelColor()));
         self.add(&title, 6.0);
         fill_width(&self.ivars().column, &title, 4.0);
+        title
     }
 
     fn add_foot(&self, views: &[&NSView]) {
@@ -834,6 +872,13 @@ fn show_choice(popup: &NSPopUpButton, relay: &Relay) {
     popup.synchronizeTitleAndSelectedItem();
 }
 
+fn show_link(line: &NSTextField, dot: &NSColor, says: &str) {
+    let small = NSFont::monospacedDigitSystemFontOfSize_weight(11.5, unsafe { NSFontWeightRegular });
+    let text = NSMutableAttributedString::from_attributed_nsstring(&styled("● ", dot, &NSFont::systemFontOfSize(8.0)));
+    text.appendAttributedString(&styled(says, &NSColor::secondaryLabelColor(), &small));
+    line.setAttributedStringValue(&text);
+}
+
 fn update_space(views: &SpaceViews, controls: &Controls) {
     let tunnel = !controls.lan;
     set(&views.on, controls.on);
@@ -853,17 +898,13 @@ fn update_space(views: &SpaceViews, controls: &Controls) {
     for ((line, popup), relay) in views.relays.iter().zip(&controls.relays) {
         show_choice(popup, relay);
         line.setHidden(relay.link == Link::Off);
-        let (dot, says) = match &relay.link {
-            Link::Off => continue,
-            Link::Up(says) => (NSColor::systemGreenColor(), says.as_str()),
-            Link::Down => (NSColor::systemRedColor(), "no answer"),
-        };
-        let small = NSFont::monospacedDigitSystemFontOfSize_weight(11.5, unsafe { NSFontWeightRegular });
-        let dot = styled("● ", &dot, &NSFont::systemFontOfSize(8.0));
-        let text = NSMutableAttributedString::from_attributed_nsstring(&dot);
-        text.appendAttributedString(&styled(says, &NSColor::secondaryLabelColor(), &small));
-        line.setAttributedStringValue(&text);
+        match &relay.link {
+            Link::Off => {}
+            Link::Up(says) => show_link(line, &NSColor::systemGreenColor(), says),
+            Link::Down => show_link(line, &NSColor::systemRedColor(), "no answer"),
+        }
     }
+    views.devices.show(&controls.devices);
     // Off as they show in LAN, where neither applies.
     set(&views.kill_switch, controls.kill_switch && tunnel);
     views.kill_switch.setEnabled(tunnel);

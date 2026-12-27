@@ -40,7 +40,11 @@ pub fn column(mtm: MainThreadMarker) -> Retained<Column> {
 }
 
 pub fn empty(column: &Column) {
-    column.arrangedSubviews().iter().for_each(|view| view.removeFromSuperview());
+    keep_first(column, 0);
+}
+
+pub fn keep_first(column: &Column, views: usize) {
+    column.arrangedSubviews().iter().skip(views).for_each(|view| view.removeFromSuperview());
 }
 
 pub fn stack(
@@ -132,19 +136,18 @@ pub fn framed(view: &NSView, mtm: MainThreadMarker) -> Retained<NSView> {
     frame
 }
 
-pub fn group<V: AsRef<NSView>>(rows: &[V], mtm: MainThreadMarker) -> Retained<NSView> {
-    let column = column(mtm);
-    for (i, row) in rows.iter().enumerate() {
-        if i > 0 {
+/// Adds rows to a group, with lines between them.
+pub fn add_rows(group: &Column, rows: &[Retained<NSStackView>], mtm: MainThreadMarker) {
+    for row in rows {
+        if !group.arrangedSubviews().is_empty() {
             let line = filled(&NSColor::separatorColor(), mtm);
             sized(&line, None, Some(0.5));
-            column.addArrangedSubview(&line);
-            fill_width(&column, &line, 0.0);
+            group.addArrangedSubview(&line);
+            fill_width(group, &line, 0.0);
         }
-        column.addArrangedSubview(row.as_ref());
-        fill_width(&column, row.as_ref(), 0.0);
+        group.addArrangedSubview(row);
+        fill_width(group, row, 0.0);
     }
-    framed(&column, mtm)
 }
 
 /// The column in a view that scrolls it when there is no room for all of it.

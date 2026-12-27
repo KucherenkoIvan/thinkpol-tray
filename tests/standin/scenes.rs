@@ -5,12 +5,12 @@ use std::time::{Duration, SystemTime};
 use super::State;
 use crate::service::api::{
     AddressAction, AddressRule, DataPlane, Exit, Health, HealthLevel, JoinState, KillSwitch, Link, Mode, Neighbor,
-    Reach, Relay, RelayTransport, RouteScope, Status, TransportChoice, Tunnel,
+    Peer, Reach, Relay, RelayTransport, RouteScope, Status, TransportChoice, Tunnel,
 };
 
 /// Also: "stopped" and "not starting", which only a start socket plays, and
 /// "not installed", which nothing does.
-pub const SCENES: [&str; 23] = [
+pub const SCENES: [&str; 24] = [
     "connected",
     "disconnected",
     "connecting",
@@ -28,6 +28,7 @@ pub const SCENES: [&str; 23] = [
     "exit silent",
     "transport silent",
     "transports picked",
+    "device linked",
     "no exit",
     "no exit in use",
     "retrying",
@@ -82,6 +83,12 @@ pub fn scene(name: &str) -> Option<State> {
             neighbors[0].links[0].transport = "udp".into();
             status.reach = Some(Reach { relays: 1, relays_up: 1, ..Default::default() });
         }
+        "device linked" => {
+            let data_plane = status.data_plane.get_or_insert_default();
+            data_plane.neighbors.push(neighbor("c3", "p2p", 7));
+            let peer = |id: &str, name: &str| Peer { node_id: id.into(), name: name.into(), ..Default::default() };
+            data_plane.peers = vec![peer("d4", "phone"), peer("c3", "old-laptop")];
+        }
         "no exit in use" => status.exit.clear(),
         "no exit" => {
             status.exits.clear();
@@ -119,13 +126,6 @@ pub fn connected() -> Status {
         transports: transports(names),
         ..Default::default()
     };
-    let neighbor = |id: &str, ms: u64| Neighbor {
-        node_id: id.into(),
-        up: true,
-        rtt: Duration::from_millis(ms).try_into().ok(),
-        links: vec![Link { transport: "reality".into(), active: true, up: true, ..Default::default() }],
-        ..Default::default()
-    };
     Status {
         mode: Mode::Device.into(),
         tunnel: Tunnel::Running.into(),
@@ -142,7 +142,20 @@ pub fn connected() -> Status {
             relay("b2", "relay-2", &[("reality", false), ("udp", true)]),
         ],
         reach: Some(Reach { relays: 2, relays_up: 2, ..Default::default() }),
-        data_plane: Some(DataPlane { neighbors: vec![neighbor("a1", 14), neighbor("b2", 48)], ..Default::default() }),
+        data_plane: Some(DataPlane {
+            neighbors: vec![neighbor("a1", "reality", 14), neighbor("b2", "reality", 48)],
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+}
+
+fn neighbor(id: &str, transport: &str, ms: u64) -> Neighbor {
+    Neighbor {
+        node_id: id.into(),
+        up: true,
+        rtt: Duration::from_millis(ms).try_into().ok(),
+        links: vec![Link { transport: transport.into(), active: true, up: true, ..Default::default() }],
         ..Default::default()
     }
 }
