@@ -7,7 +7,7 @@ use thinkpol_tray::{menu, model, service};
 
 use menu::{Command, Item, items};
 use model::{Answer, Controls, Eye, Link, Look, Model, Motion, Notice, Page, Tint, clean, machine_name, motion};
-use service::api::{self, HealthLevel, JoinState, RouteScope, Status, TransportChoice, Tunnel};
+use service::api::{self, ConnectionState, HealthLevel, JoinState, RouteScope, Status, TransportChoice};
 use service::{Action, Failure};
 use standin::scenes::{SCENES, connected, no_space, scene, silent};
 
@@ -34,7 +34,7 @@ fn controls(look: &Look) -> &Controls {
 }
 
 fn progress(state: JoinState) -> api::JoinProgress {
-    api::JoinProgress { state: state.into(), code: "417 702".into(), until: None }
+    api::JoinProgress { state: state.into(), join_code: "417 702".into(), until: None }
 }
 
 #[test]
@@ -56,7 +56,7 @@ fn every_scene_has_its_eye() {
         ("used", Shut, Plain),
         ("ended", Shut, Plain),
         ("problems", Open, Plain),
-        ("exit silent", Alarm, Red),
+        ("exit node silent", Alarm, Red),
         ("transport silent", Open, Plain),
         ("transports picked", Open, Plain),
         ("device linked", Open, Plain),
@@ -87,9 +87,9 @@ fn a_kill_switch_on_but_not_in_place_is_orange() {
     status.kill_switch = None;
     assert_eq!(look(&status).tint, Tint::Orange);
     // In LAN there is none to be off, and red wins.
-    status.route_scope = RouteScope::Overlay.into();
+    status.route_scope = RouteScope::Lan.into();
     assert_eq!(look(&status).tint, Tint::Plain);
-    status.route_scope = RouteScope::All.into();
+    status.route_scope = RouteScope::Tunnel.into();
     silent(&mut status);
     assert_eq!(look(&status).tint, Tint::Red);
 }
@@ -141,7 +141,7 @@ fn a_servers_eye_is_open_only_while_it_serves() {
 #[test]
 fn up_but_down_for_the_service_is_never_open() {
     let mut status = connected();
-    for problem in ["route_table_not_enforced", "exit_no_handshake", "something_new"] {
+    for problem in ["route_table_not_enforced", "exit_node_no_handshake", "something_new"] {
         let health =
             api::Health { level: HealthLevel::Down.into(), problems: vec![problem.into()], ..Default::default() };
         status.health = Some(health);
@@ -155,7 +155,7 @@ fn up_but_down_for_the_service_is_never_open() {
 fn a_tunnel_just_up_connects_until_a_server_had_its_time_to_answer() {
     let mut silence = connected();
     silent(&mut silence);
-    let starting = Status { tunnel: Tunnel::Starting.into(), ..connected() };
+    let starting = Status { connection: ConnectionState::Starting.into(), ..connected() };
 
     let mut model = hearing(&starting);
     model.heard(Ok(silence.clone()), at(1));
@@ -206,7 +206,7 @@ fn links_show_how_they_do_only_while_connected() {
     status.data_plane.as_mut().unwrap().neighbors[0].rtt = None;
     status.data_plane.as_mut().unwrap().neighbors.pop();
     assert_eq!(links(&status), [Link::Up("reality".into()), Link::Down]);
-    status.tunnel = Tunnel::Stopped.into();
+    status.connection = ConnectionState::Stopped.into();
     assert_eq!(links(&status), [Link::Off, Link::Off]);
 }
 
@@ -221,7 +221,7 @@ fn a_device_shows_only_while_there_is_an_open_link_to_it() {
     assert_eq!(devices(&status), row("old-laptop"));
     assert_eq!(devices(&connected()), []);
 
-    let stopped = Status { tunnel: Tunnel::Stopped.into(), ..status.clone() };
+    let stopped = Status { connection: ConnectionState::Stopped.into(), ..status.clone() };
     assert_eq!(devices(&stopped), []);
 
     status.data_plane.as_mut().unwrap().peers.clear();
@@ -415,7 +415,7 @@ fn the_member_hears_of_the_kill_switch_when_it_goes_off_and_daily() {
     // Back on and off again is news, a mode without one isn't.
     assert_eq!(hear(&connected(), DAY + 3), []);
     assert_eq!(hear(&off, DAY + 4), [Notice::KillSwitchOff]);
-    let lan = Status { route_scope: RouteScope::Overlay.into(), ..off.clone() };
+    let lan = Status { route_scope: RouteScope::Lan.into(), ..off.clone() };
     assert_eq!(hear(&lan, 3 * DAY), []);
 }
 
@@ -479,7 +479,7 @@ fn a_link_opens_the_form_and_the_joining_goes_to_its_end() {
     assert!(!model.follow_join());
 
     model.failed(&Failure::Refused("bad_link".into()));
-    assert_eq!(model.look().failure.as_deref(), Some("Not a whole link"));
+    assert_eq!(model.look().failure.as_deref(), Some("Not a whole join link"));
     model.joining(progress(JoinState::Connecting));
     assert_eq!(model.look().failure, None);
     assert!(model.follow_join() && !model.follow_join());
@@ -508,7 +508,7 @@ fn an_opened_link_is_joined_whole() {
     // The form has no field for it then.
     assert_eq!(model.join_request(form("")), form(&link));
     // An earlier joining's digits aren't this one's.
-    model.joining(api::JoinProgress { code: "417 702".into(), ..progress(JoinState::Waiting) });
+    model.joining(api::JoinProgress { join_code: "417 702".into(), ..progress(JoinState::Waiting) });
     model.link_opened(link);
     assert_eq!(model.look().says, "");
 }
@@ -575,7 +575,7 @@ fn quitting_asks_by_what_it_ends() {
     let question = |status: &Status| hearing(status).quit_question();
     let on = question(&connected()).unwrap();
     assert!(on.contains("kill switch"));
-    let lan = Status { route_scope: RouteScope::Overlay.into(), ..connected() };
+    let lan = Status { route_scope: RouteScope::Lan.into(), ..connected() };
     let other = question(&lan).unwrap();
     assert!(!other.contains("kill switch"));
     let mut off = connected();
@@ -636,11 +636,12 @@ fn the_menu_leaves_out_what_lan_doesnt_use() {
     };
     let act = |action| Command::Act(action);
     let ends = [Command::Window, Command::Quit];
-    let mut wanted = vec![act(Action::Disconnect), act(Action::KillSwitch(false)), act(Action::AllowLan(false))];
+    let mut wanted =
+        vec![act(Action::Disconnect), act(Action::KillSwitch(false)), act(Action::AllowLocalNetwork(false))];
     wanted.push(act(Action::ConnectOnBoot(false)));
     wanted.extend(ends.clone());
     assert_eq!(commands(&connected()), wanted);
-    let lan = Status { route_scope: RouteScope::Overlay.into(), ..connected() };
+    let lan = Status { route_scope: RouteScope::Lan.into(), ..connected() };
     let wanted: Vec<_> = [act(Action::Disconnect), act(Action::ConnectOnBoot(false))].into_iter().chain(ends).collect();
     assert_eq!(commands(&lan), wanted);
 }

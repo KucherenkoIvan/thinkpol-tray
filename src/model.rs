@@ -4,8 +4,8 @@
 use std::time::{Duration, SystemTime};
 
 use crate::service::api::{
-    self, AddressRule, HealthLevel, JoinProgress, JoinRequest, JoinState, Mode, RouteScope, Status, TransportChoice,
-    Tunnel,
+    self, AddressRule, ConnectionState, HealthLevel, JoinProgress, JoinRequest, JoinState, Mode, RouteScope, Status,
+    TransportChoice,
 };
 use crate::service::{Action, Failure};
 
@@ -78,7 +78,7 @@ pub enum Page {
         has_link: bool,
     },
     Joining {
-        code: String,
+        join_code: String,
         until: Option<SystemTime>,
     },
 }
@@ -95,7 +95,7 @@ pub struct Controls {
     pub relays: Vec<Relay>,
     pub devices: Vec<Device>,
     pub kill_switch: bool,
-    pub allow_lan: bool,
+    pub allow_local_network: bool,
     pub connect_on_boot: bool,
 }
 
@@ -163,8 +163,8 @@ impl Notice {
             Notice::NoServer => "No server answers",
             Notice::Approved => "Approved",
             Notice::Declined => "Declined",
-            Notice::LinkUsed => "Another machine used the link",
-            Notice::LinkEnded => "The link has ended",
+            Notice::LinkUsed => "Another machine used the join link",
+            Notice::LinkEnded => "The join link has ended",
         }
     }
 }
@@ -256,8 +256,8 @@ impl Model {
         match answer {
             Ok(status) => {
                 self.away_since = None;
-                let was_up = self.status().is_none_or(|s| s.tunnel() == Tunnel::Running);
-                if status.tunnel() != Tunnel::Running {
+                let was_up = self.status().is_none_or(|s| s.connection() == ConnectionState::Running);
+                if status.connection() != ConnectionState::Running {
                     self.up_since = None;
                 } else if !was_up {
                     self.up_since = Some(now);
@@ -430,7 +430,7 @@ impl Model {
             self.kill_switch_seen_on = in_space(status) && !is_lan(status);
         }
 
-        if status.tunnel() == Tunnel::Running && no_server(status) {
+        if status.connection() == ConnectionState::Running && no_server(status) {
             let since = *self.silent_since.get_or_insert(now);
             if !self.silence_told && lasted(since, now, NO_SERVER_FOR) {
                 notices.push(Notice::NoServer);
@@ -483,7 +483,7 @@ impl Model {
             }
             Service::Failed(failure) => nothing(Eye::Shut, failure_text(failure)),
             Service::Answers(status) if status.mode() == Mode::Server => {
-                let serves = status.tunnel() == Tunnel::Serving && !is_down(status);
+                let serves = status.connection() == ConnectionState::Serving && !is_down(status);
                 nothing(if serves { Eye::Open } else { Eye::Shut }, "Server".into())
             }
             Service::Answers(status) if status.mode() != Mode::Device => nothing(Eye::Shut, "Unknown state".into()),
@@ -512,7 +512,7 @@ impl Model {
             Page::Join { has_link: self.link.is_some() }
         } else {
             let until = join.until.and_then(|until| SystemTime::try_from(until).ok());
-            Page::Joining { code: join.code.clone(), until }
+            Page::Joining { join_code: join.join_code.clone(), until }
         };
         Look {
             eye,
@@ -521,7 +521,7 @@ impl Model {
             // Not one joining's digits over another's form.
             says: match page {
                 Page::Join { .. } => says.into(),
-                _ => join.code,
+                _ => join.join_code,
             },
             failure: self.failure.clone(),
             lines: vec![],
@@ -536,21 +536,21 @@ impl Model {
         // Without its split tunnel nothing gets out, which is only degraded to the service.
         let blocked = |code: &&String| is_down(status) || *code == "split_tunnel_unavailable" && !lan;
         let worst = status.health.as_ref().and_then(|h| h.problems.iter().find(blocked));
-        let (eye, says) = match status.tunnel() {
-            Tunnel::Stopped | Tunnel::Removed if asked => connecting(),
-            Tunnel::Stopped => (Eye::Shut, "Not connected".into()),
-            Tunnel::Removed => (Eye::Shut, "Removed from the space".into()),
-            Tunnel::Starting => connecting(),
-            Tunnel::Retrying => (Eye::Alarm, "Can’t connect".into()),
-            Tunnel::Running if self.first_answer_due && (no_server(status) || worst.is_some()) => connecting(),
-            Tunnel::Running if no_server(status) => (Eye::Alarm, "No server answers".into()),
-            Tunnel::Running => match worst {
+        let (eye, says) = match status.connection() {
+            ConnectionState::Stopped | ConnectionState::Removed if asked => connecting(),
+            ConnectionState::Stopped => (Eye::Shut, "Not connected".into()),
+            ConnectionState::Removed => (Eye::Shut, "Removed from the space".into()),
+            ConnectionState::Starting => connecting(),
+            ConnectionState::Retrying => (Eye::Alarm, "Can’t connect".into()),
+            ConnectionState::Running if self.first_answer_due && (no_server(status) || worst.is_some()) => connecting(),
+            ConnectionState::Running if no_server(status) => (Eye::Alarm, "No server answers".into()),
+            ConnectionState::Running => match worst {
                 Some(problem) => (Eye::Alarm, saying(problem)),
                 None if lan => (Eye::Open, "LAN".into()),
                 None if status.exit.is_empty() => (Eye::Open, "Connected".into()),
                 None => (Eye::Open, format!("Internet through {}", status.exit)),
             },
-            Tunnel::Serving | Tunnel::Unspecified => (Eye::Shut, "Unknown state".into()),
+            ConnectionState::Serving | ConnectionState::Unspecified => (Eye::Shut, "Unknown state".into()),
         };
         let tint = match eye {
             Eye::Alarm => Tint::Red,
@@ -564,7 +564,7 @@ impl Model {
             }
         }
         let title = if status.space_name.is_empty() { "thinkpol".into() } else { status.space_name.clone() };
-        let shows_links = matches!(eye, Eye::Open | Eye::Alarm) && status.tunnel() == Tunnel::Running;
+        let shows_links = matches!(eye, Eye::Open | Eye::Alarm) && status.connection() == ConnectionState::Running;
         let page = Page::Space(self.controls(status, lan, shows_links));
         Look { eye, tint, title, says, failure: self.failure.clone(), lines, page }
     }
@@ -572,7 +572,7 @@ impl Model {
     fn controls(&self, status: &Status, lan: bool, shows_links: bool) -> Controls {
         let kill_switch = kill_switch(status);
         let mut controls = Controls {
-            on: status.tunnel() != Tunnel::Stopped,
+            on: status.connection() != ConnectionState::Stopped,
             lan,
             exits: status.exits.iter().map(|e| e.name.clone()).collect(),
             exit: status.exit.clone(),
@@ -585,7 +585,7 @@ impl Model {
                 .collect(),
             devices: if shows_links { devices(status) } else { vec![] },
             kill_switch: kill_switch.on,
-            allow_lan: kill_switch.allow_lan,
+            allow_local_network: kill_switch.allow_local_network,
             connect_on_boot: status.connect_on_boot,
         };
         // What was clicked stands until it is answered.
@@ -594,10 +594,10 @@ impl Model {
                 Action::Connect => controls.on = true,
                 Action::Disconnect => controls.on = false,
                 Action::KillSwitch(on) => controls.kill_switch = *on,
-                Action::AllowLan(on) => controls.allow_lan = *on,
+                Action::AllowLocalNetwork(on) => controls.allow_local_network = *on,
                 Action::ConnectOnBoot(on) => controls.connect_on_boot = *on,
                 Action::SplitTunnel(name) => controls.split_tunnel = (*name).into(),
-                Action::RouteScope(scope) => controls.lan = *scope == RouteScope::Overlay,
+                Action::RouteScope(scope) => controls.lan = *scope == RouteScope::Lan,
                 Action::Exit(exit) => controls.exit = exit.clone(),
                 Action::Transports { node_id, choice } => {
                     for relay in controls.relays.iter_mut().filter(|r| r.node_id == *node_id) {
@@ -677,7 +677,7 @@ fn in_space(status: &Status) -> bool {
 }
 
 fn is_lan(status: &Status) -> bool {
-    status.route_scope() == RouteScope::Overlay
+    status.route_scope() == RouteScope::Lan
 }
 
 fn kill_switch(status: &Status) -> api::KillSwitch {
@@ -708,8 +708,8 @@ fn problems(status: &Status) -> Vec<String> {
         match problem.as_str() {
             "stopped" | "starting" | "retrying" | "removed_from_space" | "no_link_up" | "neighbor_down" => {}
             "dns_not_protected" if !health.dns_causes.is_empty() => lines.extend(health.dns_causes.iter().cloned()),
-            "transport_program_down" if !health.programs_down.is_empty() => {
-                lines.extend(health.programs_down.iter().map(|p| format!("{} doesn’t run", p.item)));
+            "transport_plugin_down" if !health.plugins_down.is_empty() => {
+                lines.extend(health.plugins_down.iter().map(|p| format!("{} doesn’t run", p.item)));
             }
             "kill_switch_not_enforced" => lines.push(kill_switch_problem.clone()),
             _ => lines.push(saying(problem)),
@@ -737,13 +737,13 @@ fn saying(code: &str) -> String {
         "already_in_space" => "Already in a space",
         "apply_failed" => "Settings not applied",
         "bad_address_rule" => "Not an address",
-        "bad_link" => "Not a whole link",
+        "bad_link" => "Not a whole join link",
         "bad_name" => "Name: small letters, digits and dashes",
-        "config_differs" => "config.json doesn’t fit the link",
+        "config_differs" => "config.json doesn’t fit the join link",
         "dns_no_upstream" | "dns_upstreams_stale" => "Some names may not resolve",
         "dns_not_protected" => "DNS may go around the tunnel",
         "entries_skipped" => "Some of the space can’t be used",
-        "exit_no_handshake" => "The exit doesn’t answer",
+        "exit_node_no_handshake" => "The exit node doesn’t answer",
         "fallback_only" => "Only for when the others fail",
         "ipv6_guard_not_enforced" | "ipv6_guard_unsupported" => "IPv6 may go around the tunnel",
         "kill_switch_not_enforced" if detail == "remove_failed" => "Kill switch still in place",
@@ -764,7 +764,7 @@ fn saying(code: &str) -> String {
         "split_tunnel_unavailable" => "The space can’t do this split tunnel",
         "start_failed" => "Can’t connect",
         "transport_not_allowed" => "A transport isn’t in config.json",
-        "transport_program_down" => "A transport doesn’t run",
+        "transport_plugin_down" => "A transport plugin doesn’t run",
         "unknown_exit" => "Exit no longer offered",
         _ => {
             let text = name.replace('_', " ");

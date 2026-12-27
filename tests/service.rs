@@ -9,7 +9,7 @@ use thinkpol_tray::service;
 
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
-use service::api::{self, AddressAction, AddressRule, JoinState, RouteScope, Status, TransportChoice, Tunnel};
+use service::api::{self, AddressAction, AddressRule, ConnectionState, JoinState, RouteScope, Status, TransportChoice};
 use service::{Action, Failure, act, join, quit, start, stop_join, watch, watch_join};
 use standin::scenes::scene;
 use standin::{StandIn, start_socket};
@@ -63,8 +63,8 @@ async fn until(heard: &mut UnboundedReceiver<Heard>, wanted: impl Fn(&Heard) -> 
     while !wanted(&heard.recv().await.expect("the watch goes on")) {}
 }
 
-fn is_in(tunnel: Tunnel) -> impl Fn(&Heard) -> bool {
-    move |heard| heard.as_ref().is_ok_and(|status| status.tunnel() == tunnel)
+fn is_in(connection: ConnectionState) -> impl Fn(&Heard) -> bool {
+    move |heard| heard.as_ref().is_ok_and(|status| status.connection() == connection)
 }
 
 #[test]
@@ -78,30 +78,30 @@ fn every_action_reaches_the_service_and_is_answered_with_its_status() {
         for action in [
             Action::Connect,
             Action::KillSwitch(false),
-            Action::AllowLan(true),
+            Action::AllowLocalNetwork(true),
             Action::ConnectOnBoot(false),
             Action::SplitTunnel("domestic-direct"),
-            Action::RouteScope(RouteScope::Overlay),
+            Action::RouteScope(RouteScope::Lan),
             Action::Exit("relay-2".into()),
             Action::Transports { node_id: "a1".into(), choice: order.clone() },
             Action::AddressRules(vec![AddressRule { prefix: "192.0.2.1".into(), action: AddressAction::Block.into() }]),
         ] {
             status = act(&folder.socket(), action).await.unwrap();
         }
-        assert_eq!((status.tunnel(), status.route_scope()), (Tunnel::Running, RouteScope::Overlay));
+        assert_eq!((status.connection(), status.route_scope()), (ConnectionState::Running, RouteScope::Lan));
         assert_eq!((status.split_tunnel.as_str(), status.exit.as_str()), ("domestic-direct", "relay-2"));
         assert_eq!(status.relays[0].choice, Some(order));
         let status = act(&folder.socket(), Action::Disconnect).await.unwrap();
-        assert_eq!(status.tunnel(), Tunnel::Stopped);
+        assert_eq!(status.connection(), ConnectionState::Stopped);
         assert_eq!(
             service.change(|s| s.calls.clone()),
             [
                 "Connect",
                 "SetKillSwitch false",
-                "SetAllowLAN true",
+                "SetAllowLocalNetwork true",
                 "SetConnectOnBoot false",
                 "SetSplitTunnel domestic-direct",
-                "SetRouteScope ROUTE_SCOPE_OVERLAY",
+                "SetRouteScope ROUTE_SCOPE_LAN",
                 "SetExit relay-2",
                 "SetTransports a1 udp reality",
                 "SetAddressRules 192.0.2.1 ADDRESS_ACTION_BLOCK",
@@ -132,14 +132,14 @@ fn watching_follows_changes_and_a_restart() {
 
         let service = stand_in("disconnected");
         let serving = service.serve(&folder.socket());
-        until(&mut heard, is_in(Tunnel::Stopped)).await;
-        service.change(|s| s.status.tunnel = Tunnel::Running.into());
-        until(&mut heard, is_in(Tunnel::Running)).await;
+        until(&mut heard, is_in(ConnectionState::Stopped)).await;
+        service.change(|s| s.status.connection = ConnectionState::Running.into());
+        until(&mut heard, is_in(ConnectionState::Running)).await;
 
         serving.abort();
         until(&mut heard, |h| h.as_ref().is_err_and(|e| *e == Failure::Stopped || panic!("{e:?}"))).await;
         service.serve(&folder.socket());
-        until(&mut heard, is_in(Tunnel::Running)).await;
+        until(&mut heard, is_in(ConnectionState::Running)).await;
     });
 }
 
@@ -179,7 +179,7 @@ fn the_start_socket_starts_the_service_or_says_why_not() {
         let _starts = start_socket(&start_at, "ok", move || drop(service.serve(&serves_at)));
         assert_eq!(start(&start_at, &socket).await, Ok(()));
         let mut heard = watching(&socket);
-        until(&mut heard, is_in(Tunnel::Stopped)).await;
+        until(&mut heard, is_in(ConnectionState::Stopped)).await;
     });
 }
 
@@ -224,13 +224,13 @@ fn a_joining_is_followed_to_its_end() {
         let request = |link: &str| api::JoinRequest {
             link: link.into(),
             name: "olya-laptop".into(),
-            overlay: true,
+            lan: true,
             tunnel: true,
             kill_switch: true,
         };
         assert_eq!(join(&socket, request("x")).await, Err(Failure::Refused("bad_link".into())));
         let progress = join(&socket, request("thinkpol://join/x")).await.unwrap();
-        assert_eq!((progress.state(), progress.code.as_str()), (JoinState::Waiting, "417 702"));
+        assert_eq!((progress.state(), progress.join_code.as_str()), (JoinState::Waiting, "417 702"));
 
         let (send, mut moved) = unbounded_channel();
         let following = tokio::spawn({

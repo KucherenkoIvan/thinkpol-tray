@@ -53,7 +53,7 @@ pub fn items(look: &Look) -> Vec<Item> {
         Page::Space(controls) => space(controls, &mut items),
         Page::Join { .. } => items.extend([pick("Join…", Command::Window), Item::Separator]),
         Page::Joining { .. } => {
-            items.push(pick("Show code…", Command::Window));
+            items.push(pick("Show join code…", Command::Window));
             items.push(pick("Stop joining", Command::StopJoin));
             items.push(Item::Separator);
         }
@@ -77,7 +77,11 @@ fn space(controls: &Controls, items: &mut Vec<Item>) {
             picks: SPLIT_TUNNELS.map(|(name, label)| act(label, picked(name), Action::SplitTunnel(name))).into(),
         });
         items.push(act("Kill switch", controls.kill_switch, Action::KillSwitch(!controls.kill_switch)));
-        items.push(act("Allow local network", controls.allow_lan, Action::AllowLan(!controls.allow_lan)));
+        items.push(act(
+            "Allow local network",
+            controls.allow_local_network,
+            Action::AllowLocalNetwork(!controls.allow_local_network),
+        ));
     }
     let boot = controls.connect_on_boot;
     items.extend([act("Connect at start", boot, Action::ConnectOnBoot(!boot)), Item::Separator]);
