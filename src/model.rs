@@ -740,6 +740,7 @@ fn saying(code: &str) -> String {
         "bad_link" => "Not a whole join link",
         "bad_name" => "Name: small letters, digits and dashes",
         "config_differs" => "config.json doesn’t fit the join link",
+        "dns_no_answer" => "Most names don’t resolve",
         "dns_no_upstream" | "dns_upstreams_stale" => "Some names may not resolve",
         "dns_not_protected" => "DNS may go around the tunnel",
         "entries_skipped" => "Some of the space can’t be used",
