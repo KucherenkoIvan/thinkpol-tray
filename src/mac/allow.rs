@@ -4,10 +4,11 @@
 use std::ffi::CStr;
 
 use objc2::rc::Retained;
-use objc2::{AnyThread, MainThreadMarker};
+use objc2::{AnyThread, MainThreadMarker, msg_send};
 use objc2_app_kit::{NSApplication, NSEventMask};
 use objc2_foundation::{
-    NSAppleScript, NSAppleScriptErrorNumber, NSDefaultRunLoopMode, NSDictionary, NSNumber, NSString,
+    NSAppleEventDescriptor, NSAppleScript, NSAppleScriptErrorNumber, NSDefaultRunLoopMode, NSDictionary, NSNumber,
+    NSString,
 };
 
 use crate::model::Answer;
@@ -59,9 +60,13 @@ fn run(script: &str) -> Answer {
         return Answer::Failed;
     };
     let mut error: Option<Retained<NSDictionary<NSString>>> = None;
-    unsafe { script.executeAndReturnError(Some(&mut error)) };
-    let Some(error) = error else { return Answer::Allowed };
-    let number = error.objectForKey(unsafe { NSAppleScriptErrorNumber });
+    // The binding's own method doesn't know that a failed script returns nothing.
+    let done: Option<Retained<NSAppleEventDescriptor>> =
+        unsafe { msg_send![&script, executeAndReturnError: &mut error] };
+    if done.is_some() {
+        return Answer::Allowed;
+    }
+    let number = error.and_then(|error| error.objectForKey(unsafe { NSAppleScriptErrorNumber }));
     match number.and_then(|number| number.downcast::<NSNumber>().ok()) {
         Some(number) if number.intValue() == CANCELLED => Answer::Cancelled,
         _ => Answer::Failed,
@@ -101,6 +106,15 @@ mod tests {
             let words = said(Command::new("/usr/bin/osascript").args(["-e", &script]));
             assert_eq!(words, format!("[-o][edit][-a][{name}][-t][user][thinkpol]."));
         }
+    }
+
+    /// In one test, since only one thread at a time may use AppleScript.
+    #[test]
+    fn a_cancelled_question_is_told_from_a_failed_one() {
+        assert_eq!(run("return 1"), Answer::Allowed);
+        assert_eq!(run("error number -128"), Answer::Cancelled);
+        assert_eq!(run("error number -60005"), Answer::Failed);
+        assert_eq!(run("not AppleScript ("), Answer::Failed);
     }
 
     #[test]
