@@ -23,9 +23,9 @@ use super::controls::*;
 use super::eye::{self, Place};
 use super::{app, on_main, resolved, text};
 use crate::menu::{ALLOW, Command, SPLIT_TUNNELS};
-use crate::model::{Controls, Device, Eye, Link, Look, Motion, Page, Relay, Tint, machine_name};
+use crate::model::{Controls, Device, EntryNode, Eye, Link, Look, Motion, Page, Tint, machine_name};
 use crate::service::Action;
-use crate::service::api::{AddressAction, AddressRule, JoinRequest, RouteScope, TransportChoice};
+use crate::service::api::{AddressAction, AddressRule, JoinRequest, Mode, TransportChoice};
 
 const WIDTH: f64 = 424.0;
 const MARGIN: f64 = 16.0;
@@ -33,7 +33,7 @@ const SHEET_WIDTH: f64 = 348.0;
 const RULES: [(AddressAction, &str); 3] =
     [(AddressAction::Direct, "Direct"), (AddressAction::Tunnel, "Tunnel"), (AddressAction::Block, "Blocked")];
 
-/// What a control is for, as its tag. A relay's or a rule's place is added to
+/// What a control is for, as its tag. An entry node's or a rule's place is added to
 /// the last two.
 const CONNECTED: isize = 1;
 const KILL_SWITCH: isize = 2;
@@ -41,10 +41,10 @@ const ALLOW_LOCAL_NETWORK: isize = 3;
 const CONNECT_AT_START: isize = 4;
 const EXIT: isize = 5;
 const SPLIT_TUNNEL: isize = 6;
-const RELAY: isize = 10_000;
+const ENTRY_NODE: isize = 10_000;
 const RULE: isize = 20_000;
 
-/// Where a relay's menu has what: the button's title, Automatic, a line, the
+/// Where an entry node's menu has what: the button's title, Automatic, a line, the
 /// transports, a line, Off.
 const AUTOMATIC: usize = 1;
 const TRANSPORTS: usize = 3;
@@ -113,7 +113,7 @@ impl Tile {
 enum Shape {
     Nothing,
     NotAllowed,
-    Space { exits: Vec<String>, other_exit: Option<String>, relays: Vec<Relay> },
+    Space { exits: Vec<String>, other_exit: Option<String>, entry_nodes: Vec<EntryNode> },
     Join { has_link: bool },
     Joining,
 }
@@ -124,11 +124,12 @@ impl Shape {
             Page::Nothing => Shape::Nothing,
             Page::NotAllowed => Shape::NotAllowed,
             Page::Space(controls) => {
-                let bare = |r: &Relay| Relay { choice: TransportChoice::default(), link: Link::Off, ..r.clone() };
+                let bare =
+                    |r: &EntryNode| EntryNode { choice: TransportChoice::default(), link: Link::Off, ..r.clone() };
                 Shape::Space {
                     exits: controls.exits.clone(),
                     other_exit: other_exit(controls),
-                    relays: controls.relays.iter().map(bare).collect(),
+                    entry_nodes: controls.entry_nodes.iter().map(bare).collect(),
                 }
             }
             Page::Join { has_link } => Shape::Join { has_link: *has_link },
@@ -149,8 +150,8 @@ struct SpaceViews {
     exit: Retained<NSPopUpButton>,
     split_tunnel: Retained<NSPopUpButton>,
     addresses: Retained<NSButton>,
-    /// Each relay's line about its link, and its transports.
-    relays: Vec<(Retained<NSTextField>, Retained<NSPopUpButton>)>,
+    /// Each entry node's line about its link, and its transports.
+    entry_nodes: Vec<(Retained<NSTextField>, Retained<NSPopUpButton>)>,
     devices: DeviceRows,
     kill_switch: Retained<NSSwitch>,
     allow_local_network: Retained<NSSwitch>,
@@ -272,7 +273,7 @@ define_class!(
         #[unsafe(method(modePicked:))]
         fn mode_picked(&self, mode: &NSSegmentedControl) {
             let lan = mode.selectedSegment() == 1;
-            app().act(Action::RouteScope(if lan { RouteScope::Lan } else { RouteScope::Tunnel }));
+            app().act(Action::Mode(if lan { Mode::Lan } else { Mode::Tunnel }));
         }
 
         #[unsafe(method(picked:))]
@@ -433,13 +434,13 @@ impl Window {
                 rules.get_mut((tag - RULE) as usize)?.action = RULES.get(index)?.0.into();
                 Some(Action::AddressRules(rules))
             }
-            RELAY.. => {
-                let relay = controls.relays.get((tag - RELAY) as usize)?;
-                let choice = match relay.transports.get(index.wrapping_sub(TRANSPORTS)) {
-                    Some(t) => relay.ticked(&t.transport),
+            ENTRY_NODE.. => {
+                let entry_node = controls.entry_nodes.get((tag - ENTRY_NODE) as usize)?;
+                let choice = match entry_node.transports.get(index.wrapping_sub(TRANSPORTS)) {
+                    Some(t) => entry_node.ticked(&t.transport),
                     None => TransportChoice { off: index != AUTOMATIC, ..Default::default() },
                 };
-                Some(Action::Transports { node_id: relay.node_id.clone(), choice })
+                Some(Action::Transports { node_id: entry_node.node_id.clone(), choice })
             }
             _ => None,
         }
@@ -552,13 +553,13 @@ impl Window {
             address_row,
         ]);
 
-        let mut relays = vec![];
+        let mut entry_nodes = vec![];
         let mut rows = vec![];
-        for (i, relay) in controls.relays.iter().enumerate() {
-            let name = if relay.name.is_empty() { &relay.node_id } else { &relay.name };
-            let transports = relay.transports.iter().map(|t| (t.transport.as_str(), !t.fallback_only));
+        for (i, entry_node) in controls.entry_nodes.iter().enumerate() {
+            let name = if entry_node.name.is_empty() { &entry_node.node_id } else { &entry_node.name };
+            let transports = entry_node.transports.iter().map(|t| (t.transport.as_str(), !t.fallback_only));
             let first = [("", true), ("Automatic", true)].into_iter();
-            let popup = self.popup(RELAY + i as isize, &format!("Transports to {name}"), first);
+            let popup = self.popup(ENTRY_NODE + i as isize, &format!("Transports to {name}"), first);
             popup.setPullsDown(true);
             add_line(&popup);
             add_items(&popup, transports);
@@ -566,7 +567,7 @@ impl Window {
             add_items(&popup, [("Off", true)].into_iter());
             let link = label("", mtm);
             rows.push(row(&two_lines(&label(name, mtm), &link, mtm), &[&popup], mtm));
-            relays.push((link, popup));
+            entry_nodes.push((link, popup));
         }
         let title = self.add_title("Connections");
         let (frame, group) = self.add_group(&rows);
@@ -589,7 +590,7 @@ impl Window {
             exit,
             split_tunnel,
             addresses,
-            relays,
+            entry_nodes,
             devices,
             kill_switch,
             allow_local_network,
@@ -858,17 +859,17 @@ fn other_exit(controls: &Controls) -> Option<String> {
     (!controls.exits.contains(&controls.exit)).then(|| other.into())
 }
 
-fn show_choice(popup: &NSPopUpButton, relay: &Relay) {
-    let TransportChoice { off, order } = &relay.choice;
+fn show_choice(popup: &NSPopUpButton, entry_node: &EntryNode) {
+    let TransportChoice { off, order } = &entry_node.choice;
     if let Some(title) = popup.itemAtIndex(0) {
-        title.setTitle(&text(&relay.choice_says()));
+        title.setTitle(&text(&entry_node.choice_says()));
     }
     tick(popup, AUTOMATIC, !off && order.is_empty(), None);
-    for (i, t) in relay.transports.iter().enumerate() {
+    for (i, t) in entry_node.transports.iter().enumerate() {
         let place = order.iter().position(|name| *name == t.transport);
         tick(popup, TRANSPORTS + i, place.is_some(), place.map(|place| place + 1));
     }
-    tick(popup, TRANSPORTS + relay.transports.len() + 1, *off, None);
+    tick(popup, TRANSPORTS + entry_node.transports.len() + 1, *off, None);
     popup.synchronizeTitleAndSelectedItem();
 }
 
@@ -895,10 +896,10 @@ fn update_space(views: &SpaceViews, controls: &Controls) {
     let font = NSFont::systemFontOfSize(NSFont::systemFontSize());
     views.addresses.setAttributedTitle(&styled(&format!("{count}  ›"), &color, &font));
     views.addresses.setEnabled(tunnel);
-    for ((line, popup), relay) in views.relays.iter().zip(&controls.relays) {
-        show_choice(popup, relay);
-        line.setHidden(relay.link == Link::Off);
-        match &relay.link {
+    for ((line, popup), entry_node) in views.entry_nodes.iter().zip(&controls.entry_nodes) {
+        show_choice(popup, entry_node);
+        line.setHidden(entry_node.link == Link::Off);
+        match &entry_node.link {
             Link::Off => {}
             Link::Up(says) => show_link(line, &NSColor::systemGreenColor(), says),
             Link::Down => show_link(line, &NSColor::systemRedColor(), "no answer"),

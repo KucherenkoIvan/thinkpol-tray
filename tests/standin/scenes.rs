@@ -4,8 +4,8 @@ use std::time::{Duration, SystemTime};
 
 use super::State;
 use crate::service::api::{
-    AddressAction, AddressRule, ConnectionState, DataPlane, Exit, Health, HealthLevel, JoinState, KillSwitch, Link,
-    Mode, Neighbor, Peer, Reach, Relay, RelayTransport, RouteScope, Status, TransportChoice,
+    AddressAction, AddressRule, ConnectionState, DataPlane, EntryNode, EntryNodeTransport, Exit, Health, HealthLevel,
+    JoinState, KillSwitch, Link, Mode, Neighbor, Peer, Reach, Status, TransportChoice,
 };
 
 /// Also: "stopped" and "not starting", which only a start socket plays, and
@@ -46,7 +46,7 @@ pub fn scene(name: &str) -> Option<State> {
         "disconnected" => status.connection = ConnectionState::Stopped.into(),
         "connecting" => status.connection = ConnectionState::Starting.into(),
         "no server answers" => silent(status),
-        "lan" => status.route_scope = RouteScope::Lan.into(),
+        "lan" => status.mode = Mode::Lan.into(),
         "kill switch off" => kill_switch.on = false,
         "no space" => *status = no_space(),
         "reaching" | "waiting" | "approved" | "declined" | "used" | "ended" => {
@@ -70,18 +70,19 @@ pub fn scene(name: &str) -> Option<State> {
         }
         "exit node silent" => down(status, "exit_node_no_handshake"),
         "transport silent" => {
-            status.relays[0].choice = Some(TransportChoice { order: vec!["reality".into()], ..Default::default() });
+            status.entry_nodes[0].choice =
+                Some(TransportChoice { order: vec!["reality".into()], ..Default::default() });
             status.data_plane.get_or_insert_default().neighbors[0].up = false;
-            status.reach.get_or_insert_default().relays_up = 1;
+            status.reach.get_or_insert_default().entry_nodes_up = 1;
         }
         "transports picked" => {
             let order = ["udp", "reality"].map(String::from).into();
-            status.relays[0].choice = Some(TransportChoice { order, ..Default::default() });
-            status.relays[1].choice = Some(TransportChoice { off: true, ..Default::default() });
+            status.entry_nodes[0].choice = Some(TransportChoice { order, ..Default::default() });
+            status.entry_nodes[1].choice = Some(TransportChoice { off: true, ..Default::default() });
             let neighbors = &mut status.data_plane.get_or_insert_default().neighbors;
             neighbors.truncate(1);
             neighbors[0].links[0].transport = "udp".into();
-            status.reach = Some(Reach { relays: 1, relays_up: 1, ..Default::default() });
+            status.reach = Some(Reach { entry_nodes: 1, entry_nodes_up: 1, ..Default::default() });
         }
         "device linked" => {
             let data_plane = status.data_plane.get_or_insert_default();
@@ -93,7 +94,7 @@ pub fn scene(name: &str) -> Option<State> {
         "no exit" => {
             status.exits.clear();
             status.exit.clear();
-            status.route_scope = RouteScope::Lan.into();
+            status.mode = Mode::Lan.into();
         }
         "retrying" => {
             status.connection = ConnectionState::Retrying.into();
@@ -104,8 +105,11 @@ pub fn scene(name: &str) -> Option<State> {
             down(status, "removed_from_space");
         }
         "server" => {
-            *status =
-                Status { mode: Mode::Server.into(), connection: ConnectionState::Serving.into(), ..Default::default() }
+            *status = Status {
+                isolation: "container".into(),
+                connection: ConnectionState::Serving.into(),
+                ..Default::default()
+            }
         }
         "not in group" => state.closed = true,
         _ => return None,
@@ -115,23 +119,22 @@ pub fn scene(name: &str) -> Option<State> {
 
 pub fn connected() -> Status {
     let transports = |names: &[(&str, bool)]| {
-        let transport = |(name, fallback_only): &(&str, bool)| RelayTransport {
+        let transport = |(name, fallback_only): &(&str, bool)| EntryNodeTransport {
             transport: (*name).into(),
             fallback_only: *fallback_only,
         };
         names.iter().map(transport).collect()
     };
-    let relay = |id: &str, name: &str, names| Relay {
+    let entry_node = |id: &str, name: &str, names| EntryNode {
         node_id: id.into(),
         name: name.into(),
         transports: transports(names),
         ..Default::default()
     };
     Status {
-        mode: Mode::Device.into(),
         connection: ConnectionState::Running.into(),
         space_name: "home".into(),
-        route_scope: RouteScope::Tunnel.into(),
+        mode: Mode::Tunnel.into(),
         split_tunnel: "space".into(),
         kill_switch: Some(KillSwitch {
             on: true,
@@ -144,11 +147,11 @@ pub fn connected() -> Status {
         exits: ["relay-home", "relay-2"].map(|name| Exit { name: name.into() }).into(),
         exit: "relay-home".into(),
         address_rules: vec![AddressRule { prefix: "203.0.113.0/24".into(), action: AddressAction::Direct.into() }],
-        relays: vec![
-            relay("a1", "relay-home", &[("reality", false), ("udp", false)]),
-            relay("b2", "relay-2", &[("reality", false), ("udp", true)]),
+        entry_nodes: vec![
+            entry_node("a1", "relay-home", &[("reality", false), ("udp", false)]),
+            entry_node("b2", "relay-2", &[("reality", false), ("udp", true)]),
         ],
-        reach: Some(Reach { relays: 2, relays_up: 2, ..Default::default() }),
+        reach: Some(Reach { entry_nodes: 2, entry_nodes_up: 2, ..Default::default() }),
         data_plane: Some(DataPlane {
             neighbors: vec![neighbor("a1", "reality", 14), neighbor("b2", "reality", 48)],
             ..Default::default()
@@ -169,7 +172,7 @@ fn neighbor(id: &str, transport: &str, ms: u64) -> Neighbor {
 
 pub fn no_space() -> Status {
     let mut status =
-        Status { mode: Mode::Device.into(), connection: ConnectionState::Stopped.into(), ..Default::default() };
+        Status { mode: Mode::Tunnel.into(), connection: ConnectionState::Stopped.into(), ..Default::default() };
     down(&mut status, "no_space");
     status
 }
@@ -177,7 +180,7 @@ pub fn no_space() -> Status {
 /// Nothing answers any more.
 pub fn silent(status: &mut Status) {
     down(status, "no_link_up");
-    status.reach.get_or_insert_default().relays_up = 0;
+    status.reach.get_or_insert_default().entry_nodes_up = 0;
     for neighbor in &mut status.data_plane.get_or_insert_default().neighbors {
         neighbor.up = false;
     }

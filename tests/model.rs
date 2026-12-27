@@ -7,7 +7,7 @@ use thinkpol_tray::{menu, model, service};
 
 use menu::{Command, Item, items};
 use model::{Answer, Controls, Eye, Link, Look, Model, Motion, Notice, Page, Tint, clean, machine_name, motion};
-use service::api::{self, ConnectionState, HealthLevel, JoinState, RouteScope, Status, TransportChoice};
+use service::api::{self, ConnectionState, HealthLevel, JoinState, Mode, Status, TransportChoice};
 use service::{Action, Failure};
 use standin::scenes::{SCENES, connected, no_space, scene, silent};
 
@@ -87,9 +87,9 @@ fn a_kill_switch_on_but_not_in_place_is_orange() {
     status.kill_switch = None;
     assert_eq!(look(&status).tint, Tint::Orange);
     // In LAN there is none to be off, and red wins.
-    status.route_scope = RouteScope::Lan.into();
+    status.mode = Mode::Lan.into();
     assert_eq!(look(&status).tint, Tint::Plain);
-    status.route_scope = RouteScope::Tunnel.into();
+    status.mode = Mode::Tunnel.into();
     silent(&mut status);
     assert_eq!(look(&status).tint, Tint::Red);
 }
@@ -199,7 +199,8 @@ fn a_click_shows_until_the_service_says_what_became_of_it() {
 
 #[test]
 fn links_show_how_they_do_only_while_connected() {
-    let links = |status: &Status| controls(&look(status)).relays.iter().map(|r| r.link.clone()).collect::<Vec<_>>();
+    let links =
+        |status: &Status| controls(&look(status)).entry_nodes.iter().map(|r| r.link.clone()).collect::<Vec<_>>();
     let mut status = connected();
     status.data_plane.as_mut().unwrap().neighbors[1].up = false;
     assert_eq!(links(&status), [Link::Up("reality, 14 ms".into()), Link::Down]);
@@ -245,7 +246,7 @@ fn pick(choice: TransportChoice) -> Action {
 
 #[test]
 fn picked_transports_that_dont_answer_are_said_to_once_they_had_their_time() {
-    let line = |model: &Model| controls(&model.look()).relays[0].link.clone();
+    let line = |model: &Model| controls(&model.look()).entry_nodes[0].link.clone();
     let mut status = scene("transport silent").unwrap().status;
     let mut model = hearing(&connected());
 
@@ -292,10 +293,10 @@ fn a_pick_for_the_only_server_is_connecting_before_it_is_no_answer() {
 
 #[test]
 fn a_server_that_is_off_has_no_line() {
-    let relays = controls(&look(&scene("transports picked").unwrap().status)).relays.clone();
-    assert_eq!(relays.iter().map(|r| r.choice_says()).collect::<Vec<_>>(), ["udp, reality", "Off"]);
-    assert_eq!(relays[0].link, Link::Up("udp, 14 ms".into()));
-    assert_eq!(relays[1].link, Link::Off);
+    let entry_nodes = controls(&look(&scene("transports picked").unwrap().status)).entry_nodes.clone();
+    assert_eq!(entry_nodes.iter().map(|r| r.choice_says()).collect::<Vec<_>>(), ["udp, reality", "Off"]);
+    assert_eq!(entry_nodes[0].link, Link::Up("udp, 14 ms".into()));
+    assert_eq!(entry_nodes[1].link, Link::Off);
 }
 
 #[test]
@@ -309,9 +310,9 @@ fn a_click_on_a_transport_adds_it_at_the_end_or_takes_it_out() {
     ] {
         let mut model = hearing(&connected());
         model.begin(pick(before));
-        let relay = controls(&model.look()).relays[0].clone();
-        assert_eq!(relay.choice_says(), says);
-        assert_eq!(relay.ticked(click), after);
+        let entry_node = controls(&model.look()).entry_nodes[0].clone();
+        assert_eq!(entry_node.choice_says(), says);
+        assert_eq!(entry_node.ticked(click), after);
     }
 }
 
@@ -415,7 +416,7 @@ fn the_member_hears_of_the_kill_switch_when_it_goes_off_and_daily() {
     // Back on and off again is news, a mode without one isn't.
     assert_eq!(hear(&connected(), DAY + 3), []);
     assert_eq!(hear(&off, DAY + 4), [Notice::KillSwitchOff]);
-    let lan = Status { route_scope: RouteScope::Lan.into(), ..off.clone() };
+    let lan = Status { mode: Mode::Lan.into(), ..off.clone() };
     assert_eq!(hear(&lan, 3 * DAY), []);
 }
 
@@ -575,7 +576,7 @@ fn quitting_asks_by_what_it_ends() {
     let question = |status: &Status| hearing(status).quit_question();
     let on = question(&connected()).unwrap();
     assert!(on.contains("kill switch"));
-    let lan = Status { route_scope: RouteScope::Lan.into(), ..connected() };
+    let lan = Status { mode: Mode::Lan.into(), ..connected() };
     let other = question(&lan).unwrap();
     assert!(!other.contains("kill switch"));
     let mut off = connected();
@@ -641,7 +642,7 @@ fn the_menu_leaves_out_what_lan_doesnt_use() {
     wanted.push(act(Action::ConnectOnBoot(false)));
     wanted.extend(ends.clone());
     assert_eq!(commands(&connected()), wanted);
-    let lan = Status { route_scope: RouteScope::Lan.into(), ..connected() };
+    let lan = Status { mode: Mode::Lan.into(), ..connected() };
     let wanted: Vec<_> = [act(Action::Disconnect), act(Action::ConnectOnBoot(false))].into_iter().chain(ends).collect();
     assert_eq!(commands(&lan), wanted);
 }

@@ -16,7 +16,7 @@ pub mod api {
     include!(concat!(env!("OUT_DIR"), "/thinkpol.localapi.v1.rs"));
 }
 
-use api::{AddressRule, JoinProgress, RouteScope, Status};
+use api::{AddressRule, JoinProgress, Mode, Status};
 
 const OPEN_TIMEOUT: Duration = Duration::from_secs(5);
 const ACTION_TIMEOUT: Duration = Duration::from_secs(60);
@@ -39,7 +39,7 @@ pub enum Action {
     AllowLocalNetwork(bool),
     ConnectOnBoot(bool),
     SplitTunnel(&'static str),
-    RouteScope(RouteScope),
+    Mode(Mode),
     Exit(String),
     Transports { node_id: String, choice: api::TransportChoice },
     AddressRules(Vec<AddressRule>),
@@ -112,8 +112,8 @@ pub async fn act(socket: &Path, action: Action) -> Result<Status, Failure> {
         Action::SplitTunnel(name) => {
             call!("SetSplitTunnel", api::SetSplitTunnelRequest { split_tunnel: name.into() })
         }
-        Action::RouteScope(scope) => {
-            call!("SetRouteScope", api::SetRouteScopeRequest { route_scope: scope.into() })
+        Action::Mode(mode) => {
+            call!("SetMode", api::SetModeRequest { mode: mode.into() })
         }
         Action::Exit(exit) => call!("SetExit", api::SetExitRequest { exit }),
         Action::Transports { node_id, choice } => {

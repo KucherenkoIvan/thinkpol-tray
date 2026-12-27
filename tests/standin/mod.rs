@@ -15,7 +15,7 @@ use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
-use crate::service::api::{self, ConnectionState, JoinProgress, JoinState, RouteScope, Status};
+use crate::service::api::{self, ConnectionState, JoinProgress, JoinState, Mode, Status};
 
 type Change = Box<dyn FnOnce(&mut State)>;
 
@@ -211,12 +211,12 @@ impl State {
                 let name = read::<api::SetSplitTunnelRequest>(message).split_tunnel;
                 (name.clone(), Box::new(|s| s.status.split_tunnel = name))
             }
-            "SetRouteScope" => {
-                let scope = read::<api::SetRouteScopeRequest>(message).route_scope();
-                if scope == RouteScope::Tunnel && self.status.exits.is_empty() {
+            "SetMode" => {
+                let scope = read::<api::SetModeRequest>(message).mode();
+                if scope == Mode::Tunnel && self.status.exits.is_empty() {
                     return Some("no_exit".into());
                 }
-                (scope.as_str_name().into(), Box::new(move |s| s.status.route_scope = scope.into()))
+                (scope.as_str_name().into(), Box::new(move |s| s.status.mode = scope.into()))
             }
             "SetExit" => {
                 let exit = read::<api::SetExitRequest>(message).exit;
@@ -263,13 +263,13 @@ impl State {
 
     /// Turning off the last one that is on disconnects instead.
     fn set_transports(&mut self, node_id: &str, choice: api::TransportChoice) {
-        let is_off = |r: &api::Relay| r.choice.as_ref().is_some_and(|c| c.off);
-        if choice.off && self.status.relays.iter().all(|r| r.node_id == node_id || is_off(r)) {
+        let is_off = |r: &api::EntryNode| r.choice.as_ref().is_some_and(|c| c.off);
+        if choice.off && self.status.entry_nodes.iter().all(|r| r.node_id == node_id || is_off(r)) {
             self.status.connection = ConnectionState::Stopped.into();
             return;
         }
-        for relay in self.status.relays.iter_mut().filter(|r| r.node_id == node_id) {
-            relay.choice = Some(choice.clone());
+        for entry_node in self.status.entry_nodes.iter_mut().filter(|r| r.node_id == node_id) {
+            entry_node.choice = Some(choice.clone());
         }
     }
 
