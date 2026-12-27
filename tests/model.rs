@@ -208,6 +208,36 @@ fn links_show_how_they_do_only_while_connected() {
 }
 
 #[test]
+fn a_picked_transport_that_doesnt_answer_is_said_to_once_it_had_its_time() {
+    let line = |model: &Model| controls(&model.look()).relays[0].link.clone();
+    let up = |says: &str| Link::Up(says.into());
+    let mut status = connected();
+    status.data_plane.as_mut().unwrap().neighbors[0].links[0].transport = "udp".into();
+    let mut model = hearing(&status);
+    assert_eq!(line(&model), up("udp, 14 ms"));
+
+    let pick = |transport: &str| Action::Transport { node_id: "a1".into(), transport: transport.into() };
+    let id = model.begin(pick("reality"));
+    status.relays[0].picked = "reality".into();
+    model.heard(Ok(status.clone()), at(1));
+    assert_eq!(line(&model), up("udp, 14 ms"));
+    model.done(id, Ok(status.clone()), at(1));
+    model.heard(Ok(status.clone()), at(9));
+    assert_eq!(line(&model), up("udp, 14 ms"));
+    model.heard(Ok(status.clone()), at(12));
+    assert_eq!(line(&model), up("udp, 14 ms · reality: no answer"));
+
+    // Picked once more, it is tried once more.
+    let id = model.begin(pick("reality"));
+    assert_eq!(line(&model), up("udp, 14 ms"));
+    model.done(id, Ok(status.clone()), at(20));
+    assert_eq!(line(&model), up("udp, 14 ms"));
+    status.data_plane.as_mut().unwrap().neighbors[0].links[0].transport = "reality".into();
+    model.heard(Ok(status.clone()), at(40));
+    assert_eq!(line(&model), up("reality, 14 ms"));
+}
+
+#[test]
 fn opening_starts_a_service_that_is_down_once() {
     let mut model = Model::new(None);
     assert!(model.heard(Err(Failure::Stopped), at(0)));
