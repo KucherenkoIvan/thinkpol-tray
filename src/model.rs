@@ -93,6 +93,7 @@ pub struct Controls {
     pub split_tunnel: String,
     pub rules: Vec<AddressRule>,
     pub relays: Vec<Relay>,
+    pub devices: Vec<Device>,
     pub kill_switch: bool,
     pub allow_lan: bool,
     pub connect_on_boot: bool,
@@ -127,6 +128,14 @@ impl Relay {
         }
         TransportChoice { off: order.is_empty(), order }
     }
+}
+
+/// Another device with an open link to this one.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Device {
+    pub name: String,
+    /// As in [Link::Up].
+    pub link: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -574,6 +583,7 @@ impl Model {
                 .iter()
                 .map(|r| relay(status, r, shows_links, self.tries_a_pick(&r.node_id)))
                 .collect(),
+            devices: if shows_links { devices(status) } else { vec![] },
             kill_switch: kill_switch.on,
             allow_lan: kill_switch.allow_lan,
             connect_on_boot: status.connect_on_boot,
@@ -612,14 +622,7 @@ fn relay(status: &Status, relay: &api::Relay, shows_link: bool, tries_a_pick: bo
     let choice = relay.choice.clone().unwrap_or_default();
     let link = match neighbors.into_iter().find(|n| n.node_id == relay.node_id) {
         _ if !shows_link || choice.off => Link::Off,
-        Some(neighbor) if neighbor.up => {
-            let active = neighbor.links.iter().find(|l| l.active);
-            let transport = active.map(|l| l.transport.clone()).unwrap_or_default();
-            let rtt = neighbor.rtt.and_then(|rtt| Duration::try_from(rtt).ok()).filter(|rtt| !rtt.is_zero());
-            let delay = rtt.map(|rtt| format!("{} ms", rtt.as_millis().max(1)));
-            let says = [Some(transport).filter(|t| !t.is_empty()), delay];
-            Link::Up(says.into_iter().flatten().collect::<Vec<_>>().join(", "))
-        }
+        Some(neighbor) if neighbor.up => Link::Up(link_says(neighbor)),
         _ if tries_a_pick => Link::Off,
         _ => Link::Down,
     };
@@ -630,6 +633,27 @@ fn relay(status: &Status, relay: &api::Relay, shows_link: bool, tries_a_pick: bo
         choice,
         link,
     }
+}
+
+/// The neighbors that are no servers.
+fn devices(status: &Status) -> Vec<Device> {
+    let Some(data_plane) = &status.data_plane else { return vec![] };
+    let open = data_plane.neighbors.iter().filter(|n| n.up && status.relays.iter().all(|r| r.node_id != n.node_id));
+    open.map(|neighbor| {
+        let peer = data_plane.peers.iter().find(|p| p.node_id == neighbor.node_id);
+        let name = peer.map(|p| &p.name).filter(|name| !name.is_empty()).unwrap_or(&neighbor.node_id);
+        Device { name: name.clone(), link: link_says(neighbor) }
+    })
+    .collect()
+}
+
+/// The transport and the delay, as far as they are known.
+fn link_says(neighbor: &api::Neighbor) -> String {
+    let active = neighbor.links.iter().find(|l| l.active);
+    let transport = active.map(|l| l.transport.clone()).filter(|t| !t.is_empty());
+    let rtt = neighbor.rtt.and_then(|rtt| Duration::try_from(rtt).ok()).filter(|rtt| !rtt.is_zero());
+    let delay = rtt.map(|rtt| format!("{} ms", rtt.as_millis().max(1)));
+    [transport, delay].into_iter().flatten().collect::<Vec<_>>().join(", ")
 }
 
 fn lasted(since: SystemTime, now: SystemTime, long: Duration) -> bool {

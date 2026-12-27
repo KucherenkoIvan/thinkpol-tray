@@ -59,6 +59,7 @@ fn every_scene_has_its_eye() {
         ("exit silent", Alarm, Red),
         ("transport silent", Open, Plain),
         ("transports picked", Open, Plain),
+        ("device linked", Open, Plain),
         ("no exit", Open, Plain),
         ("no exit in use", Open, Plain),
         ("retrying", Alarm, Red),
@@ -207,6 +208,28 @@ fn links_show_how_they_do_only_while_connected() {
     assert_eq!(links(&status), [Link::Up("reality".into()), Link::Down]);
     status.tunnel = Tunnel::Stopped.into();
     assert_eq!(links(&status), [Link::Off, Link::Off]);
+}
+
+#[test]
+fn a_device_shows_only_while_there_is_an_open_link_to_it() {
+    let devices = |status: &Status| {
+        let look = look(status);
+        controls(&look).devices.iter().map(|d| (d.name.clone(), d.link.clone())).collect::<Vec<_>>()
+    };
+    let row = |name: &str| vec![(name.to_owned(), "p2p, 7 ms".to_owned())];
+    let mut status = scene("device linked").unwrap().status;
+    assert_eq!(devices(&status), row("old-laptop"));
+    assert_eq!(controls(&look(&status)).relays, controls(&look(&connected())).relays);
+    assert_eq!(devices(&connected()), []);
+
+    let stopped = Status { tunnel: Tunnel::Stopped.into(), ..status.clone() };
+    assert_eq!(devices(&stopped), []);
+
+    status.data_plane.as_mut().unwrap().peers.clear();
+    assert_eq!(devices(&status), row("c3"));
+
+    status.data_plane.as_mut().unwrap().neighbors[2].up = false;
+    assert_eq!(devices(&status), []);
 }
 
 fn order(names: &[&str]) -> TransportChoice {
