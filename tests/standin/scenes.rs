@@ -10,7 +10,7 @@ use crate::service::api::{
 
 /// Also: "stopped" and "not starting", which only a start socket plays, and
 /// "not installed", which nothing does.
-pub const SCENES: [&str; 21] = [
+pub const SCENES: [&str; 22] = [
     "connected",
     "disconnected",
     "connecting",
@@ -26,6 +26,7 @@ pub const SCENES: [&str; 21] = [
     "ended",
     "problems",
     "exit silent",
+    "transport silent",
     "no exit",
     "no exit in use",
     "retrying",
@@ -66,6 +67,10 @@ pub fn scene(name: &str) -> Option<State> {
             });
         }
         "exit silent" => down(status, "exit_no_handshake"),
+        "transport silent" => {
+            status.relays[0].picked = "reality".into();
+            status.data_plane.get_or_insert_default().neighbors[0].links[0].transport = "udp".into();
+        }
         "no exit in use" => status.exit.clear(),
         "no exit" => {
             status.exits.clear();
