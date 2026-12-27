@@ -37,7 +37,6 @@ pub enum Command {
     Window,
     Allow,
     StopJoin,
-    Hide,
     Quit,
 }
 
@@ -59,12 +58,7 @@ pub fn items(look: &Look) -> Vec<Item> {
             items.push(Item::Separator);
         }
     }
-    items.extend([
-        pick("Open thinkpol…", Command::Window),
-        Item::Separator,
-        pick("Hide this icon", Command::Hide),
-        pick("Quit thinkpol", Command::Quit),
-    ]);
+    items.extend([pick("Open thinkpol…", Command::Window), Item::Separator, pick("Quit thinkpol", Command::Quit)]);
     items
 }
 

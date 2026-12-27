@@ -151,7 +151,6 @@ impl App {
             Command::Window => self.reopen(),
             Command::Allow => self.allow(),
             Command::StopJoin => self.stop_join(),
-            Command::Hide => self.end(),
             Command::Quit => self.quit(),
         }
     }

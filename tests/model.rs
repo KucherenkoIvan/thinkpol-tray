@@ -613,7 +613,7 @@ fn the_menu_leaves_out_what_lan_doesnt_use() {
         commands
     };
     let act = |action| Command::Act(action);
-    let ends = [Command::Window, Command::Hide, Command::Quit];
+    let ends = [Command::Window, Command::Quit];
     let mut wanted = vec![act(Action::Disconnect), act(Action::KillSwitch(false)), act(Action::AllowLan(false))];
     wanted.push(act(Action::ConnectOnBoot(false)));
     wanted.extend(ends.clone());
