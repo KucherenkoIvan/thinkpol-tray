@@ -112,8 +112,8 @@ pub async fn act(socket: &Path, action: Action) -> Result<Status, Failure> {
         Action::SplitTunnel(name) => {
             call!("SetSplitTunnel", api::SetSplitTunnelRequest { split_tunnel: name.into() })
         }
-        Action::Mode(scope) => {
-            call!("SetMode", api::SetModeRequest { mode: scope.into() })
+        Action::Mode(mode) => {
+            call!("SetMode", api::SetModeRequest { mode: mode.into() })
         }
         Action::Exit(exit) => call!("SetExit", api::SetExitRequest { exit }),
         Action::Transports { node_id, choice } => {

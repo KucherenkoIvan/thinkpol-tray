@@ -599,7 +599,7 @@ impl Model {
                 Action::AllowLocalNetwork(on) => controls.allow_local_network = *on,
                 Action::ConnectOnBoot(on) => controls.connect_on_boot = *on,
                 Action::SplitTunnel(name) => controls.split_tunnel = (*name).into(),
-                Action::Mode(scope) => controls.lan = *scope == Mode::Lan,
+                Action::Mode(mode) => controls.lan = *mode == Mode::Lan,
                 Action::Exit(exit) => controls.exit = exit.clone(),
                 Action::Transports { node_id, choice } => {
                     for entry_node in controls.entry_nodes.iter_mut().filter(|r| r.node_id == *node_id) {
