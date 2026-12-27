@@ -1,17 +1,28 @@
-//! The tray's client against the stand-in, never the real service.
+//! The app's client against the stand-in, never the real service.
 
-#[path = "../src/service.rs"]
-#[allow(dead_code)]
-mod service;
 mod standin;
 
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
+use thinkpol_tray::service;
 
-use service::{Action, Failure, Icon, View, act, watch};
-use standin::StandIn;
+use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
+use service::api::{self, AddressAction, AddressRule, JoinState, RouteScope, Status, Tunnel};
+use service::{Action, Failure, act, join, quit, start, stop_join, watch, watch_join};
+use standin::scenes::scene;
+use standin::{StandIn, start_socket};
+
+type Heard = Result<Status, Failure>;
+
+fn stand_in(name: &str) -> StandIn {
+    let mut state = scene(name).unwrap();
+    state.connects_in = Duration::ZERO;
+    StandIn::new(state)
+}
+
+/// Its folder's path is short enough for a socket's.
 struct Folder(PathBuf);
 
 impl Folder {
@@ -23,6 +34,9 @@ impl Folder {
     fn socket(&self) -> PathBuf {
         self.0.join("api.sock")
     }
+    fn start_socket(&self) -> PathBuf {
+        self.0.join("start.sock")
+    }
 }
 
 impl Drop for Folder {
@@ -32,60 +46,64 @@ impl Drop for Folder {
 }
 
 fn run(test: impl Future<Output = ()>) {
-    tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(test);
+    let limited = async { tokio::time::timeout(Duration::from_secs(20), test).await.expect("the test hangs") };
+    tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(limited);
 }
 
-fn watching(socket: &Path) -> Receiver<View> {
-    let (send, views) = channel();
+fn watching(socket: &Path) -> UnboundedReceiver<Heard> {
+    let (send, heard) = unbounded_channel();
     let socket = socket.to_owned();
     tokio::spawn(async move {
-        watch(&socket, Duration::from_millis(20), |view| drop(send.send(view))).await;
+        watch(&socket, Duration::from_millis(20), |answer| drop(send.send(answer))).await;
     });
-    views
+    heard
 }
 
-async fn until(views: &Receiver<View>, wanted: impl Fn(&View) -> bool) -> View {
-    let search = async {
-        loop {
-            match views.try_recv() {
-                Ok(view) if wanted(&view) => return view,
-                Ok(_) => {}
-                Err(_) => tokio::time::sleep(Duration::from_millis(5)).await,
-            }
-        }
-    };
-    tokio::time::timeout(Duration::from_secs(10), search).await.expect("the view wanted never came")
+async fn until(heard: &mut UnboundedReceiver<Heard>, wanted: impl Fn(&Heard) -> bool) {
+    while !wanted(&heard.recv().await.expect("the watch goes on")) {}
+}
+
+fn is_in(tunnel: Tunnel) -> impl Fn(&Heard) -> bool {
+    move |heard| heard.as_ref().is_ok_and(|status| status.tunnel() == tunnel)
 }
 
 #[test]
-fn every_action_reaches_the_service_and_shows() {
+fn every_action_reaches_the_service_and_is_answered_with_its_status() {
     run(async {
         let folder = Folder::new("actions");
-        let service = StandIn::new();
+        let service = stand_in("disconnected");
         service.serve(&folder.socket());
-        let mut shown = View::default();
+        let mut status = Status::default();
         for action in [
             Action::Connect,
             Action::KillSwitch(false),
             Action::AllowLan(true),
-            Action::ConnectOnBoot(true),
+            Action::ConnectOnBoot(false),
             Action::SplitTunnel("domestic-direct"),
+            Action::RouteScope(RouteScope::Overlay),
+            Action::Exit("relay-2".into()),
+            Action::Transport { node_id: "a1".into(), transport: "udp".into() },
+            Action::AddressRules(vec![AddressRule { prefix: "192.0.2.1".into(), action: AddressAction::Block.into() }]),
         ] {
-            shown = act(&folder.socket(), action).await.unwrap();
+            status = act(&folder.socket(), action).await.unwrap();
         }
-        let controls = shown.controls.unwrap();
-        assert_eq!(shown.icon, Icon::Up);
-        assert!(controls.exposed && !controls.kill_switch && controls.allow_lan && controls.connect_on_boot);
-        assert_eq!(controls.split_tunnel, "domestic-direct");
-        assert_eq!(act(&folder.socket(), Action::Disconnect).await.unwrap().icon, Icon::Down);
+        assert_eq!((status.tunnel(), status.route_scope()), (Tunnel::Running, RouteScope::Overlay));
+        assert_eq!((status.split_tunnel.as_str(), status.exit.as_str()), ("domestic-direct", "relay-2"));
+        assert_eq!(status.relays[0].picked, "udp");
+        let status = act(&folder.socket(), Action::Disconnect).await.unwrap();
+        assert_eq!(status.tunnel(), Tunnel::Stopped);
         assert_eq!(
             service.change(|s| s.calls.clone()),
             [
                 "Connect",
                 "SetKillSwitch false",
                 "SetAllowLAN true",
-                "SetConnectOnBoot true",
+                "SetConnectOnBoot false",
                 "SetSplitTunnel domestic-direct",
+                "SetRouteScope ROUTE_SCOPE_OVERLAY",
+                "SetExit relay-2",
+                "SetTransport a1 udp",
+                "SetAddressRules 192.0.2.1 ADDRESS_ACTION_BLOCK",
                 "Disconnect"
             ]
         );
@@ -96,7 +114,7 @@ fn every_action_reaches_the_service_and_shows() {
 fn a_refusal_says_why() {
     run(async {
         let folder = Folder::new("refusal");
-        let service = StandIn::new();
+        let service = stand_in("disconnected");
         service.change(|s| s.refuse = Some("start_failed:tun".into()));
         service.serve(&folder.socket());
         let failure = act(&folder.socket(), Action::Connect).await.unwrap_err();
@@ -108,22 +126,19 @@ fn a_refusal_says_why() {
 fn watching_follows_changes_and_a_restart() {
     run(async {
         let folder = Folder::new("watch");
-        let views = watching(&folder.socket());
-        until(&views, |v| v.headline == Failure::Stopped.text()).await;
+        let mut heard = watching(&folder.socket());
+        until(&mut heard, |h| *h == Err(Failure::Stopped)).await;
 
-        let service = StandIn::new();
+        let service = stand_in("disconnected");
         let serving = service.serve(&folder.socket());
-        until(&views, |v| v.icon == Icon::Down).await;
-        service.change(|s| {
-            s.status.tunnel = service::api::Tunnel::Running.into();
-            s.status.health.get_or_insert_default().problems = vec!["apply_failed\x1b".into()];
-        });
-        let view = until(&views, |v| v.icon == Icon::Up).await;
-        assert_eq!(view.problems, ["Apply failed"]);
+        until(&mut heard, is_in(Tunnel::Stopped)).await;
+        service.change(|s| s.status.tunnel = Tunnel::Running.into());
+        until(&mut heard, is_in(Tunnel::Running)).await;
 
         serving.abort();
-        let view = until(&views, |v| v.icon == Icon::Unknown).await;
-        assert_eq!((view.headline, view.controls), (Failure::Stopped.text(), None));
+        until(&mut heard, |h| h.as_ref().is_err_and(|e| *e == Failure::Stopped || panic!("{e:?}"))).await;
+        service.serve(&folder.socket());
+        until(&mut heard, is_in(Tunnel::Running)).await;
     });
 }
 
@@ -132,15 +147,109 @@ fn not_in_the_group_is_told_from_stopped() {
     use std::os::unix::fs::PermissionsExt;
     run(async {
         let folder = Folder::new("group");
-        let service = StandIn::new();
-        service.change(|s| s.closed = true);
-        service.serve(&folder.socket());
+        stand_in("not in group").serve(&folder.socket());
         assert_eq!(act(&folder.socket(), Action::Connect).await.unwrap_err(), Failure::NotInGroup);
+        // The first refusal may be the group's change on its way.
+        let mut heard = watching(&folder.socket());
+        assert!(tokio::time::timeout(Duration::from_millis(300), heard.recv()).await.is_err());
 
         // The folder's own gate, which the service's calls come after.
         std::fs::set_permissions(&folder.0, std::fs::Permissions::from_mode(0o000)).unwrap();
         let refused = act(&folder.socket(), Action::Connect).await.unwrap_err();
+        let not_started = start(&folder.start_socket(), &folder.socket()).await.unwrap_err();
         std::fs::set_permissions(&folder.0, std::fs::Permissions::from_mode(0o700)).unwrap();
-        assert_eq!(refused, Failure::NotInGroup);
+        assert_eq!((refused, not_started), (Failure::NotInGroup, Failure::NotInGroup));
+    });
+}
+
+#[test]
+fn the_start_socket_starts_the_service_or_says_why_not() {
+    run(async {
+        let folder = Folder::new("start");
+        let (start_at, socket) = (folder.start_socket(), folder.socket());
+        assert_eq!(start(&start_at, &socket).await, Err(Failure::NotInstalled));
+
+        let playing = start_socket(&start_at, "no config\n", || {});
+        assert_eq!(start(&start_at, &socket).await, Err(Failure::NotStarting("no config".into())));
+        playing.abort();
+
+        let service = stand_in("disconnected");
+        let serves_at = socket.clone();
+        let _starts = start_socket(&start_at, "ok", move || drop(service.serve(&serves_at)));
+        assert_eq!(start(&start_at, &socket).await, Ok(()));
+        let mut heard = watching(&socket);
+        until(&mut heard, is_in(Tunnel::Stopped)).await;
+    });
+}
+
+#[test]
+fn a_start_lost_while_the_service_was_ending_is_asked_for_again() {
+    run(async {
+        let folder = Folder::new("again");
+        let (start_at, socket) = (folder.start_socket(), folder.socket());
+        let (service, serves_at) = (stand_in("disconnected"), socket.clone());
+        let asked = AtomicU32::new(0);
+        let _starts = start_socket(&start_at, "ok", move || {
+            if asked.fetch_add(1, Ordering::Relaxed) == 1 {
+                service.serve(&serves_at);
+            }
+        });
+        assert_eq!(start(&start_at, &socket).await, Ok(()));
+    });
+}
+
+#[test]
+fn quitting_is_answered_before_the_service_ends() {
+    run(async {
+        let folder = Folder::new("quit");
+        let service = stand_in("connected");
+        let serving = service.serve(&folder.socket());
+        service.change(|s| s.refuse = Some("server_mode".into()));
+        assert_eq!(quit(&folder.socket()).await, Err(Failure::Refused("server_mode".into())));
+        service.change(|s| s.refuse = None);
+        assert_eq!(quit(&folder.socket()).await, Ok(()));
+        serving.await.unwrap();
+        assert_eq!(quit(&folder.socket()).await, Err(Failure::Stopped));
+    });
+}
+
+#[test]
+fn a_joining_is_followed_to_its_end() {
+    run(async {
+        let folder = Folder::new("join");
+        let socket = folder.socket();
+        let service = stand_in("no space");
+        service.serve(&socket);
+        let request = |link: &str| api::JoinRequest {
+            link: link.into(),
+            name: "olya-laptop".into(),
+            overlay: true,
+            tunnel: true,
+            kill_switch: true,
+        };
+        assert_eq!(join(&socket, request("x")).await, Err(Failure::Refused("bad_link".into())));
+        let progress = join(&socket, request("thinkpol://join/x")).await.unwrap();
+        assert_eq!((progress.state(), progress.code.as_str()), (JoinState::Waiting, "417 702"));
+
+        let (send, mut moved) = unbounded_channel();
+        let following = tokio::spawn({
+            let socket = socket.clone();
+            async move {
+                let send = |progress: api::JoinProgress| send.send(progress.state()).unwrap();
+                watch_join(&socket, send).await;
+            }
+        });
+        assert_eq!(moved.recv().await, Some(JoinState::Waiting));
+        service.change(|s| s.joining(JoinState::Approved));
+        assert_eq!(moved.recv().await, Some(JoinState::Approved));
+        service.change(|s| s.joining(JoinState::Joined));
+        assert_eq!(moved.recv().await, Some(JoinState::Joined));
+        following.await.unwrap();
+
+        service.change(|s| s.joining(JoinState::Waiting));
+        stop_join(&socket).await.unwrap();
+        assert!(service.change(|s| s.join.is_none()));
+        let calls = service.change(|s| s.calls.clone());
+        assert_eq!(calls, ["Join thinkpol://join/x olya-laptop true true true", "StopJoin"]);
     });
 }

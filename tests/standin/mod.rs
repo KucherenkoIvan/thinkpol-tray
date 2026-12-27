@@ -1,5 +1,8 @@
-//! A stand-in for the thinkpol service: its local API on a socket of the
-//! test's, changing nothing but its own state.
+//! A stand-in for the thinkpol service: its local API and its start socket,
+//! changing nothing but its own state.
+#![allow(dead_code)] // the tests and the example use a part each
+
+pub mod scenes;
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -7,49 +10,69 @@ use std::time::Duration;
 
 use bytes::{Bytes, BytesMut};
 use prost::Message;
+use tokio::io::AsyncWriteExt;
 use tokio::net::{UnixListener, UnixStream};
+use tokio::sync::Notify;
+use tokio::task::JoinHandle;
 
-use crate::service::api::{self, Mode, Status, Tunnel};
+use crate::service::api::{self, JoinProgress, JoinState, RouteScope, Status, Tunnel};
+
+type Change = Box<dyn FnOnce(&mut State)>;
 
 #[derive(Clone)]
-pub struct StandIn(Arc<Mutex<State>>);
+pub struct StandIn {
+    state: Arc<Mutex<State>>,
+    /// Wakes those who watch the joining.
+    joining_moved: Arc<Notify>,
+}
 
+#[derive(Default)]
 pub struct State {
     pub status: Status,
+    pub join: Option<JoinProgress>,
     /// The calls taken, in order.
     pub calls: Vec<String>,
     /// Refuse every action with this code.
     pub refuse: Option<String>,
     /// Refuse every call, as for a caller outside the group.
     pub closed: bool,
+    /// How long connecting takes.
+    pub connects_in: Duration,
+    /// Quit was called: the service is gone once its answer is out.
+    pub ended: bool,
 }
 
 impl StandIn {
-    pub fn new() -> StandIn {
-        let status = Status {
-            mode: Mode::Device.into(),
-            tunnel: Tunnel::Stopped.into(),
-            split_tunnel: "space".into(),
-            kill_switch: Some(api::KillSwitch { on: true, enforced: true, active: true, ..Default::default() }),
-            reach: Some(api::Reach { relays: 2, relays_up: 2, ..Default::default() }),
-            ..Default::default()
-        };
-        StandIn(Arc::new(Mutex::new(State { status, calls: vec![], refuse: None, closed: false })))
+    pub fn new(state: State) -> StandIn {
+        StandIn { state: Arc::new(Mutex::new(state)), joining_moved: Arc::default() }
     }
 
     pub fn change<T>(&self, change: impl FnOnce(&mut State) -> T) -> T {
-        change(&mut self.0.lock().unwrap())
+        let mut state = self.state.lock().unwrap();
+        let before = state.join.clone();
+        let result = change(&mut state);
+        if state.join != before {
+            self.joining_moved.notify_waiters();
+        }
+        result
     }
 
-    /// Serves until the returned task is aborted.
-    pub fn serve(&self, socket: &Path) -> tokio::task::JoinHandle<()> {
-        let listener = UnixListener::bind(socket).expect("the socket is free");
+    /// Serves until the returned task is aborted, or a Quit.
+    pub fn serve(&self, socket: &Path) -> JoinHandle<()> {
+        let _ = std::fs::remove_file(socket);
+        let listener = UnixListener::bind(socket).expect("the socket's folder is there");
         let service = self.clone();
         tokio::spawn(async move {
             // Dropped with this task, and the connections with it.
             let mut connections = tokio::task::JoinSet::new();
-            while let Ok((stream, _)) = listener.accept().await {
-                connections.spawn(service.clone().connection(stream));
+            loop {
+                tokio::select! {
+                    Ok((stream, _)) = listener.accept() => drop(connections.spawn(service.clone().connection(stream))),
+                    Some(_) = connections.join_next() => {}
+                }
+                if service.change(|s| s.ended) {
+                    return;
+                }
             }
         })
     }
@@ -83,22 +106,35 @@ impl StandIn {
             let _ = respond.send_response(head, true);
             return;
         }
+        if method == "Connect" {
+            tokio::time::sleep(self.change(|s| s.connects_in)).await;
+            // Unless it was disconnected meanwhile.
+            self.change(|s| {
+                if s.status.tunnel() == Tunnel::Starting {
+                    s.status.tunnel = Tunnel::Running.into()
+                }
+            });
+        }
 
         let head = http::Response::builder().header("content-type", "application/grpc").body(()).unwrap();
         let Ok(mut out) = respond.send_response(head, false) else { return };
         loop {
-            let answer = api::GetStatusResponse { status: Some(self.change(|s| s.status.clone())) }.encode_to_vec();
+            let moved = self.joining_moved.notified();
+            let (answer, last) = self.change(|state| state.answer(&method));
             let mut frame = vec![0];
             frame.extend((answer.len() as u32).to_be_bytes());
             frame.extend(answer);
             if out.send_data(frame.into(), false).is_err() {
                 return;
             }
-            if method != "WatchStatus" {
-                break;
+            match method.as_str() {
+                "WatchStatus" => {
+                    let interval = api::WatchStatusRequest::decode(&*message).unwrap().interval;
+                    tokio::time::sleep(interval.map_or(Duration::from_secs(1), |i| i.try_into().unwrap())).await;
+                }
+                "WatchJoin" if !last => moved.await,
+                _ => break,
             }
-            let interval = api::WatchStatusRequest::decode(message.clone()).unwrap().interval;
-            tokio::time::sleep(interval.map_or(Duration::from_secs(1), |i| i.try_into().unwrap())).await;
         }
         let _ = out.send_trailers(http::HeaderMap::from_iter([(
             http::HeaderName::from_static("grpc-status"),
@@ -107,33 +143,137 @@ impl StandIn {
     }
 }
 
+/// Plays the system's start socket: says `answer` to whoever connects, and
+/// calls `start` when that is "ok".
+pub fn start_socket(socket: &Path, answer: &'static str, start: impl Fn() + Send + 'static) -> JoinHandle<()> {
+    let _ = std::fs::remove_file(socket);
+    let listener = UnixListener::bind(socket).expect("the socket's folder is there");
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            if answer == "ok" {
+                start();
+            }
+            let _ = stream.write_all(answer.as_bytes()).await;
+        }
+    })
+}
+
 impl State {
+    /// A call's answer now, and whether a watched joining ends with it.
+    fn answer(&mut self, method: &str) -> (Vec<u8>, bool) {
+        let progress = self.join.clone();
+        match method {
+            "Join" => (api::JoinResponse { progress }.encode_to_vec(), true),
+            "WatchJoin" => {
+                let last = progress.as_ref().is_none_or(|p| p.state() as i32 >= JoinState::Joined as i32);
+                (api::WatchJoinResponse { progress }.encode_to_vec(), last)
+            }
+            "Quit" | "StopJoin" => (vec![], true),
+            _ => (api::GetStatusResponse { status: Some(self.status.clone()) }.encode_to_vec(), true),
+        }
+    }
+
     /// Takes a call, returning the code it is refused with.
     fn act(&mut self, method: &str, message: &[u8]) -> Option<String> {
-        if method == "WatchStatus" {
-            return None;
-        }
-        // The four calls with a toggle have the same request.
-        let on = api::SetKillSwitchRequest::decode(message).map(|r| r.on).unwrap_or_default();
-        let split = api::SetSplitTunnelRequest::decode(message).map(|r| r.split_tunnel).unwrap_or_default();
-        self.calls.push(match method {
-            "SetSplitTunnel" => format!("{method} {split}"),
-            _ if method.starts_with("Set") => format!("{method} {on}"),
-            _ => method.to_owned(),
-        });
-        if self.refuse.is_some() {
-            return self.refuse.clone();
-        }
-        let kill_switch = self.status.kill_switch.get_or_insert_default();
         match method {
-            "Connect" => self.status.tunnel = Tunnel::Running.into(),
-            "Disconnect" => self.status.tunnel = Tunnel::Stopped.into(),
-            "SetKillSwitch" => (kill_switch.on, kill_switch.enforced) = (on, true),
-            "SetAllowLAN" => kill_switch.allow_lan = on,
-            "SetConnectOnBoot" => self.status.connect_on_boot = on,
-            "SetSplitTunnel" => self.status.split_tunnel = split,
-            _ => return Some("unimplemented".into()),
+            "WatchStatus" => return None,
+            "WatchJoin" => return self.join.is_none().then(|| "not_joining".into()),
+            _ => {}
         }
-        None
+        fn read<M: Message + Default>(message: &[u8]) -> M {
+            M::decode(message).expect("the app sends what the call takes")
+        }
+        // The calls with a toggle have the same request.
+        let on = || read::<api::SetKillSwitchRequest>(message).on;
+        let (call, change): (String, Change) = match method {
+            "Connect" => (String::new(), Box::new(|s| s.status.tunnel = Tunnel::Starting.into())),
+            "Disconnect" => (String::new(), Box::new(|s| s.status.tunnel = Tunnel::Stopped.into())),
+            "SetKillSwitch" => {
+                let on = on();
+                let set = move |s: &mut State| {
+                    let kill_switch = s.status.kill_switch.get_or_insert_default();
+                    (kill_switch.on, kill_switch.enforced) = (on, true);
+                };
+                (on.to_string(), Box::new(set))
+            }
+            "SetAllowLAN" => {
+                let on = on();
+                (on.to_string(), Box::new(move |s| s.status.kill_switch.get_or_insert_default().allow_lan = on))
+            }
+            "SetConnectOnBoot" => {
+                let on = on();
+                (on.to_string(), Box::new(move |s| s.status.connect_on_boot = on))
+            }
+            "SetSplitTunnel" => {
+                let name = read::<api::SetSplitTunnelRequest>(message).split_tunnel;
+                (name.clone(), Box::new(|s| s.status.split_tunnel = name))
+            }
+            "SetRouteScope" => {
+                let scope = read::<api::SetRouteScopeRequest>(message).route_scope();
+                if scope == RouteScope::All && self.status.exits.is_empty() {
+                    return Some("no_exit".into());
+                }
+                (scope.as_str_name().into(), Box::new(move |s| s.status.route_scope = scope.into()))
+            }
+            "SetExit" => {
+                let exit = read::<api::SetExitRequest>(message).exit;
+                (exit.clone(), Box::new(|s| s.status.exit = exit))
+            }
+            "SetTransport" => {
+                let api::SetTransportRequest { node_id, transport } = read(message);
+                let set = |s: &mut State, node_id: String, transport: String| {
+                    for relay in s.status.relays.iter_mut().filter(|r| r.node_id == node_id) {
+                        relay.picked = transport.clone();
+                        // They come in the order they are tried.
+                        relay.transports.sort_by_key(|t| t.transport != transport);
+                    }
+                };
+                (format!("{node_id} {transport}"), Box::new(move |s| set(s, node_id, transport)))
+            }
+            "SetAddressRules" => {
+                let rules = read::<api::SetAddressRulesRequest>(message).rules;
+                if rules.iter().any(|r| !r.prefix.starts_with(|c: char| c.is_ascii_hexdigit())) {
+                    return Some("bad_address_rule".into());
+                }
+                let said: Vec<_> = rules.iter().map(|r| format!("{} {}", r.prefix, r.action().as_str_name())).collect();
+                (said.join(", "), Box::new(|s| s.status.address_rules = rules))
+            }
+            "Join" => {
+                let r = read::<api::JoinRequest>(message);
+                if !r.link.starts_with("thinkpol://join/") {
+                    return Some("bad_link".into());
+                }
+                let said = format!("{} {} {} {} {}", r.link, r.name, r.overlay, r.tunnel, r.kill_switch);
+                (said, Box::new(|s| s.joining(JoinState::Waiting)))
+            }
+            "StopJoin" => {
+                let stop = |s: &mut State| {
+                    s.join = None;
+                    s.status.health.get_or_insert_default().problems = vec!["no_space".into()];
+                };
+                (String::new(), Box::new(stop))
+            }
+            "Quit" => (String::new(), Box::new(|s| s.ended = true)),
+            _ => return Some("unimplemented".into()),
+        };
+        self.calls.push(format!("{method} {call}").trim_end().to_owned());
+        if self.refuse.is_none() {
+            change(self);
+        }
+        self.refuse.clone()
+    }
+
+    /// The joining gets to this state, and the machine into the space with it.
+    pub fn joining(&mut self, state: JoinState) {
+        let (code, until) = scenes::join_code_and_end();
+        self.join = Some(JoinProgress { state: state.into(), code, until });
+        let going = matches!(state, JoinState::Connecting | JoinState::Waiting | JoinState::Approved);
+        match state {
+            JoinState::Joined => self.status = scenes::connected(),
+            _ => {
+                let problem = if going { "joining" } else { "no_space" };
+                self.status.health.get_or_insert_default().problems = vec![problem.into()];
+            }
+        }
     }
 }

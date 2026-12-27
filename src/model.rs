@@ -1,0 +1,711 @@
+//! What the app shows and says, from what the service answers. Nothing here
+//! belongs to one system.
+
+use std::time::{Duration, SystemTime};
+
+use crate::service::api::{
+    self, AddressRule, HealthLevel, JoinProgress, JoinRequest, JoinState, Mode, RouteScope, Status, Tunnel,
+};
+use crate::service::{Action, Failure};
+
+/// A tunnel just up has this long until a missing answer counts.
+const FIRST_ANSWER: Duration = Duration::from_secs(10);
+/// A kill switch on but not in place, which a retry may mend.
+const NOT_IN_PLACE_FOR: Duration = Duration::from_secs(10);
+/// From the end of a joining to the service's next start, as a member's.
+const BETWEEN_STARTS: Duration = Duration::from_secs(20);
+const NO_SERVER_FOR: Duration = Duration::from_secs(60);
+const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Eye {
+    Open,
+    Busy,
+    Alarm,
+    Wait,
+    Shut,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Tint {
+    Plain,
+    Red,
+    Orange,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Motion {
+    Waves,
+    Cross,
+}
+
+/// The motion of a change, None without one.
+pub fn motion(was: (Eye, Tint), now: (Eye, Tint)) -> Option<Motion> {
+    match (was.0, now.0) {
+        _ if was == now => None,
+        (Eye::Wait, Eye::Shut) => Some(Motion::Waves), // declined
+        (before, Eye::Shut) if before != Eye::Shut => Some(Motion::Cross),
+        (_, Eye::Busy | Eye::Wait) if was.0 != Eye::Wait => None,
+        _ => Some(Motion::Waves),
+    }
+}
+
+/// Strings of the service's in it are as they came: show them through [clean].
+#[derive(Clone, Debug, PartialEq)]
+pub struct Look {
+    pub eye: Eye,
+    pub tint: Tint,
+    pub title: String,
+    pub says: String,
+    /// Why the last action was refused.
+    pub failure: Option<String>,
+    /// The problems.
+    pub lines: Vec<String>,
+    pub page: Page,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Page {
+    /// Nothing to control: no service, or a server.
+    Nothing,
+    Space(Controls),
+    /// The form; has_link when a link was opened.
+    Join {
+        has_link: bool,
+    },
+    Joining {
+        code: String,
+        until: Option<SystemTime>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Controls {
+    /// Meant to be up, whether or not it is.
+    pub on: bool,
+    pub lan: bool,
+    pub exits: Vec<String>,
+    pub exit: String,
+    pub split_tunnel: String,
+    pub rules: Vec<AddressRule>,
+    pub relays: Vec<Relay>,
+    pub kill_switch: bool,
+    pub allow_lan: bool,
+    pub connect_on_boot: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Relay {
+    pub node_id: String,
+    pub name: String,
+    pub transports: Vec<api::RelayTransport>,
+    /// Empty for the space's order.
+    pub picked: String,
+    pub link: Link,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Link {
+    /// There is none to speak of: not connected.
+    Off,
+    Up(String),
+    Down,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Notice {
+    KillSwitchOff,
+    NoServer,
+    Approved,
+    Declined,
+    LinkUsed,
+    LinkEnded,
+}
+
+impl Notice {
+    pub fn text(self) -> &'static str {
+        match self {
+            Notice::KillSwitchOff => "Kill switch off",
+            Notice::NoServer => "No server answers",
+            Notice::Approved => "Approved",
+            Notice::Declined => "Declined",
+            Notice::LinkUsed => "Another machine used the link",
+            Notice::LinkEnded => "The link has ended",
+        }
+    }
+}
+
+enum Service {
+    /// Not heard from since the app was opened, or on its way up.
+    Looking,
+    Answers(Box<Status>),
+    Failed(Failure),
+}
+
+pub struct Model {
+    service: Service,
+    /// The app was opened, which starts a service that is down.
+    opening: bool,
+    starting: bool,
+    /// What was clicked and isn't answered, and then without its number what
+    /// was refused: the service may have kept it, which its next status says.
+    pending: Vec<(Option<u32>, Action)>,
+    last_id: u32,
+    failure: Option<String>,
+
+    /// A link that was opened and waits for the form.
+    pub link: Option<String>,
+    join: Option<JoinProgress>,
+    join_watched: bool,
+    /// When the service ended to come back in the space.
+    away_since: Option<SystemTime>,
+
+    up_since: Option<SystemTime>,
+    first_answer_due: bool,
+    silent_since: Option<SystemTime>,
+    silence_told: bool,
+    exposed_since: Option<SystemTime>,
+    kill_switch_seen_on: bool,
+    /// When the member was last told the kill switch is off.
+    pub kill_switch_told: Option<SystemTime>,
+}
+
+impl Model {
+    pub fn new(kill_switch_told: Option<SystemTime>) -> Model {
+        Model {
+            service: Service::Looking,
+            opening: true,
+            starting: false,
+            pending: vec![],
+            last_id: 0,
+            failure: None,
+            link: None,
+            join: None,
+            join_watched: false,
+            away_since: None,
+            up_since: None,
+            first_answer_due: false,
+            silent_since: None,
+            silence_told: false,
+            exposed_since: None,
+            kill_switch_seen_on: false,
+            kill_switch_told,
+        }
+    }
+
+    pub fn opened(&mut self) {
+        self.opening = !matches!(self.service, Service::Answers(_)) && !self.starting;
+    }
+
+    /// Takes what the service's stream brings. True: start the service.
+    pub fn heard(&mut self, answer: Result<Status, Failure>, now: SystemTime) -> bool {
+        let opening = std::mem::take(&mut self.opening);
+        self.pending.retain(|(id, _)| id.is_some());
+        match answer {
+            Ok(status) => {
+                self.away_since = None;
+                let was_up = self.status().is_none_or(|s| s.tunnel() == Tunnel::Running);
+                if status.tunnel() != Tunnel::Running {
+                    self.up_since = None;
+                } else if !was_up {
+                    self.up_since = Some(now);
+                }
+                self.first_answer_due = self.up_since.is_some_and(|since| !lasted(since, now, FIRST_ANSWER));
+                self.starting = false;
+                if in_space(&status) {
+                    self.join = None;
+                }
+                self.service = Service::Answers(Box::new(status));
+                self.refuse_link_in_a_space();
+            }
+            Err(Failure::Stopped) if opening => {
+                (self.starting, self.service) = (true, Service::Looking);
+                return true;
+            }
+            Err(Failure::Stopped) if self.starts_in_the_space(now) => {}
+            // Why it doesn't start says more than that it is down.
+            Err(Failure::Stopped)
+                if self.starting
+                    || matches!(self.service, Service::Failed(Failure::NotInstalled | Failure::NotStarting(_))) => {}
+            Err(failure) => self.service = Service::Failed(failure),
+        }
+        false
+    }
+
+    fn starts_in_the_space(&mut self, now: SystemTime) -> bool {
+        let joined = |j: &JoinProgress| matches!(j.state(), JoinState::Approved | JoinState::Joined);
+        self.join.as_ref().is_some_and(joined) && !lasted(*self.away_since.get_or_insert(now), now, BETWEEN_STARTS)
+    }
+
+    /// The end of the start that heard asked for.
+    pub fn started(&mut self, result: Result<(), Failure>) {
+        self.starting = false;
+        if let (Err(failure), Service::Looking) = (result, &self.service) {
+            self.service = Service::Failed(failure);
+        }
+    }
+
+    pub fn begin(&mut self, action: Action) -> u32 {
+        self.failure = None;
+        self.last_id += 1;
+        self.pending.push((Some(self.last_id), action));
+        self.last_id
+    }
+
+    pub fn done(&mut self, id: u32, result: Result<Status, Failure>, now: SystemTime) {
+        for (pending, _) in self.pending.iter_mut().filter(|(pending, _)| *pending == Some(id)) {
+            *pending = None;
+        }
+        match result {
+            Ok(status) => drop(self.heard(Ok(status), now)),
+            Err(failure) => self.failed(&failure),
+        }
+    }
+
+    pub fn failed(&mut self, failure: &Failure) {
+        self.failure = Some(failure_text(failure));
+    }
+
+    pub fn quit_failed(&mut self, failure: &Failure) {
+        let code = if let Failure::Refused(code) = failure { code.split(':').next() } else { None };
+        let why = match code {
+            // As a problem this code says the opposite.
+            Some("kill_switch_not_enforced") => "the kill switch is still on".into(),
+            Some("host_not_restored") => "disconnected, but not all put back".into(),
+            _ => failure_text(failure),
+        };
+        self.failure = Some(format!("Couldn’t quit: {why}"));
+    }
+
+    /// What was only for the window goes with it.
+    pub fn window_closed(&mut self) {
+        (self.failure, self.link) = (None, None);
+        if self.join.as_ref().is_some_and(|j| is_final(j.state()) && j.state() != JoinState::Joined) {
+            self.join = None;
+        }
+    }
+
+    pub fn link_opened(&mut self, link: String) {
+        self.failure = None;
+        self.link = Some(link);
+        self.refuse_link_in_a_space();
+    }
+
+    fn refuse_link_in_a_space(&mut self) {
+        if self.status().is_some_and(in_space) && self.link.take().is_some() {
+            self.failure = Some(saying("already_in_space"));
+        }
+    }
+
+    /// The form's request with the opened link, which the form doesn't show.
+    pub fn join_request(&self, form: JoinRequest) -> JoinRequest {
+        JoinRequest { link: self.link.clone().unwrap_or(form.link), ..form }
+    }
+
+    /// The service took the link.
+    pub fn joining(&mut self, progress: JoinProgress) {
+        (self.link, self.failure) = (None, None);
+        self.join = Some(progress);
+    }
+
+    /// True once each time the joining should be followed.
+    pub fn follow_join(&mut self) -> bool {
+        let going = self.status().is_some_and(|s| has_problem(s, "joining"))
+            || self.status().is_some_and(|s| !in_space(s)) && self.join.as_ref().is_some_and(|j| !is_final(j.state()));
+        let follow = going && !self.join_watched;
+        self.join_watched |= follow;
+        follow
+    }
+
+    pub fn join_moved(&mut self, progress: JoinProgress) -> Option<Notice> {
+        let was = self.join.as_ref().map(|j| j.state());
+        let now = progress.state();
+        self.join = Some(progress);
+        match now {
+            _ if was == Some(now) || was.is_some_and(is_final) => None,
+            JoinState::Joined if was == Some(JoinState::Approved) => None,
+            JoinState::Approved | JoinState::Joined => Some(Notice::Approved),
+            JoinState::Used => Some(Notice::LinkUsed),
+            JoinState::Declined => Some(Notice::Declined),
+            JoinState::Ended => Some(Notice::LinkEnded),
+            _ => None,
+        }
+    }
+
+    /// The following of the joining ended. One that neither came to an end
+    /// nor goes on was given up elsewhere.
+    pub fn join_unfollowed(&mut self) {
+        self.join_watched = false;
+        let goes_on = self.status().is_none_or(|s| has_problem(s, "joining"));
+        if !goes_on && self.join.as_ref().is_some_and(|j| !is_final(j.state())) {
+            self.join = None;
+        }
+    }
+
+    pub fn join_dropped(&mut self) {
+        self.join = None;
+    }
+
+    /// What to tell the member as of the last answer.
+    pub fn notices(&mut self, now: SystemTime) -> Vec<Notice> {
+        let Service::Answers(status) = &self.service else { return vec![] };
+        let mut notices = vec![];
+
+        if exposed(status) {
+            let since = *self.exposed_since.get_or_insert(now);
+            let sure = !kill_switch(status).on || lasted(since, now, NOT_IN_PLACE_FOR);
+            let due = self.kill_switch_told.is_none_or(|told| lasted(told, now, DAY));
+            if sure && (self.kill_switch_seen_on || due) {
+                notices.push(Notice::KillSwitchOff);
+                self.kill_switch_seen_on = false;
+                self.kill_switch_told = Some(now);
+            }
+        } else {
+            self.exposed_since = None;
+            self.kill_switch_seen_on = in_space(status) && !is_lan(status);
+        }
+
+        if status.tunnel() == Tunnel::Running && no_server(status) {
+            let since = *self.silent_since.get_or_insert(now);
+            if !self.silence_told && lasted(since, now, NO_SERVER_FOR) {
+                notices.push(Notice::NoServer);
+                self.silence_told = true;
+            }
+        } else {
+            (self.silent_since, self.silence_told) = (None, false);
+        }
+        notices
+    }
+
+    /// What quitting is asked with; None when it ends nothing worth asking for.
+    pub fn quit_question(&self) -> Option<&'static str> {
+        let status = self.status().filter(|s| in_space(s))?;
+        Some(if kill_switch(status).on && !is_lan(status) {
+            "The kill switch turns off too, and this Mac uses the internet directly."
+        } else {
+            "This Mac disconnects from the space."
+        })
+    }
+
+    /// Whether there is a service that Quit ends.
+    pub fn can_quit_service(&self) -> bool {
+        // One that doesn't answer is there, and Quit says so.
+        self.status().is_some_and(|s| s.mode() == Mode::Device)
+            || matches!(self.service, Service::Failed(Failure::NotAnswering))
+    }
+
+    fn status(&self) -> Option<&Status> {
+        match &self.service {
+            Service::Answers(status) => Some(status),
+            _ => None,
+        }
+    }
+
+    pub fn look(&self) -> Look {
+        let nothing = |eye, says: String| Look {
+            eye,
+            tint: Tint::Plain,
+            title: "thinkpol".into(),
+            says,
+            failure: self.failure.clone(),
+            lines: vec![],
+            page: Page::Nothing,
+        };
+        match &self.service {
+            Service::Looking => nothing(Eye::Busy, "Starting…".into()),
+            Service::Failed(failure) => nothing(Eye::Shut, failure_text(failure)),
+            Service::Answers(status) if status.mode() == Mode::Server => {
+                let serves = status.tunnel() == Tunnel::Serving && !is_down(status);
+                nothing(if serves { Eye::Open } else { Eye::Shut }, "Server".into())
+            }
+            Service::Answers(status) if status.mode() != Mode::Device => nothing(Eye::Shut, "Unknown state".into()),
+            Service::Answers(status) if !in_space(status) => self.outside(status),
+            Service::Answers(status) => self.inside(status),
+        }
+    }
+
+    fn outside(&self, status: &Status) -> Look {
+        let state = match &self.join {
+            Some(join) => join.state(),
+            None if has_problem(status, "joining") => JoinState::Connecting,
+            None => JoinState::Unspecified,
+        };
+        let (eye, title, says) = match state {
+            JoinState::Connecting => (Eye::Wait, "Reaching the server…", ""),
+            JoinState::Waiting => (Eye::Wait, "Waiting for approval", ""),
+            JoinState::Approved | JoinState::Joined => (Eye::Busy, "Approved", ""),
+            JoinState::Used => (Eye::Shut, "In no space", Notice::LinkUsed.text()),
+            JoinState::Declined => (Eye::Shut, "In no space", Notice::Declined.text()),
+            JoinState::Ended => (Eye::Shut, "In no space", Notice::LinkEnded.text()),
+            JoinState::Unspecified => (Eye::Shut, "In no space", ""),
+        };
+        let join = self.join.clone().unwrap_or_default();
+        let page = if self.link.is_some() || eye == Eye::Shut {
+            Page::Join { has_link: self.link.is_some() }
+        } else {
+            let until = join.until.and_then(|until| SystemTime::try_from(until).ok());
+            Page::Joining { code: join.code.clone(), until }
+        };
+        Look {
+            eye,
+            tint: Tint::Plain,
+            title: title.into(),
+            // Not one joining's digits over another's form.
+            says: match page {
+                Page::Join { .. } => says.into(),
+                _ => join.code,
+            },
+            failure: self.failure.clone(),
+            lines: vec![],
+            page,
+        }
+    }
+
+    fn inside(&self, status: &Status) -> Look {
+        let lan = is_lan(status);
+        let connecting = || (Eye::Busy, "Connecting…".to_owned());
+        let asked = self.pending.iter().any(|(_, action)| *action == Action::Connect);
+        // Without its split tunnel nothing gets out, which is only degraded to the service.
+        let blocked = |code: &&String| is_down(status) || *code == "split_tunnel_unavailable" && !lan;
+        let worst = status.health.as_ref().and_then(|h| h.problems.iter().find(blocked));
+        let (eye, says) = match status.tunnel() {
+            Tunnel::Stopped | Tunnel::Removed if asked => connecting(),
+            Tunnel::Stopped => (Eye::Shut, "Not connected".into()),
+            Tunnel::Removed => (Eye::Shut, "Removed from the space".into()),
+            Tunnel::Starting => connecting(),
+            Tunnel::Retrying => (Eye::Alarm, "Can’t connect".into()),
+            Tunnel::Running if self.first_answer_due && (no_server(status) || worst.is_some()) => connecting(),
+            Tunnel::Running if no_server(status) => (Eye::Alarm, "No server answers".into()),
+            Tunnel::Running => match worst {
+                Some(problem) => (Eye::Alarm, saying(problem)),
+                None if lan => (Eye::Open, "LAN".into()),
+                None if status.exit.is_empty() => (Eye::Open, "Connected".into()),
+                None => (Eye::Open, format!("Internet through {}", status.exit)),
+            },
+            Tunnel::Serving | Tunnel::Unspecified => (Eye::Shut, "Unknown state".into()),
+        };
+        let tint = match eye {
+            Eye::Alarm => Tint::Red,
+            _ if exposed(status) => Tint::Orange,
+            _ => Tint::Plain,
+        };
+        let mut lines = vec![];
+        for problem in problems(status) {
+            if problem != says && Some(&problem) != self.failure.as_ref() && !lines.contains(&problem) {
+                lines.push(problem);
+            }
+        }
+        let title = if status.space_name.is_empty() { "thinkpol".into() } else { status.space_name.clone() };
+        let shows_links = matches!(eye, Eye::Open | Eye::Alarm) && status.tunnel() == Tunnel::Running;
+        let page = Page::Space(self.controls(status, lan, shows_links));
+        Look { eye, tint, title, says, failure: self.failure.clone(), lines, page }
+    }
+
+    fn controls(&self, status: &Status, lan: bool, shows_links: bool) -> Controls {
+        let kill_switch = kill_switch(status);
+        let mut controls = Controls {
+            on: status.tunnel() != Tunnel::Stopped,
+            lan,
+            exits: status.exits.iter().map(|e| e.name.clone()).collect(),
+            exit: status.exit.clone(),
+            split_tunnel: status.split_tunnel.clone(),
+            rules: status.address_rules.clone(),
+            relays: status.relays.iter().map(|r| relay(status, r, shows_links)).collect(),
+            kill_switch: kill_switch.on,
+            allow_lan: kill_switch.allow_lan,
+            connect_on_boot: status.connect_on_boot,
+        };
+        // What was clicked stands until it is answered.
+        for (_, action) in &self.pending {
+            match action {
+                Action::Connect => controls.on = true,
+                Action::Disconnect => controls.on = false,
+                Action::KillSwitch(on) => controls.kill_switch = *on,
+                Action::AllowLan(on) => controls.allow_lan = *on,
+                Action::ConnectOnBoot(on) => controls.connect_on_boot = *on,
+                Action::SplitTunnel(name) => controls.split_tunnel = (*name).into(),
+                Action::RouteScope(scope) => controls.lan = *scope == RouteScope::Overlay,
+                Action::Exit(exit) => controls.exit = exit.clone(),
+                Action::Transport { node_id, transport } => {
+                    for relay in controls.relays.iter_mut().filter(|r| r.node_id == *node_id) {
+                        relay.picked = transport.clone();
+                    }
+                }
+                Action::AddressRules(rules) => controls.rules = rules.clone(),
+            }
+        }
+        controls
+    }
+}
+
+fn relay(status: &Status, relay: &api::Relay, shows_link: bool) -> Relay {
+    let neighbors = status.data_plane.iter().flat_map(|d| &d.neighbors);
+    let link = match neighbors.into_iter().find(|n| n.node_id == relay.node_id) {
+        _ if !shows_link => Link::Off,
+        Some(neighbor) if neighbor.up => {
+            let active = neighbor.links.iter().find(|l| l.active);
+            let transport = active.map(|l| l.transport.clone()).unwrap_or_default();
+            let rtt = neighbor.rtt.and_then(|rtt| Duration::try_from(rtt).ok()).filter(|rtt| !rtt.is_zero());
+            let delay = rtt.map(|rtt| format!("{} ms", rtt.as_millis().max(1)));
+            Link::Up(
+                [Some(transport).filter(|t| !t.is_empty()), delay].into_iter().flatten().collect::<Vec<_>>().join(", "),
+            )
+        }
+        _ => Link::Down,
+    };
+    Relay {
+        node_id: relay.node_id.clone(),
+        name: relay.name.clone(),
+        transports: relay.transports.clone(),
+        picked: relay.picked.clone(),
+        link,
+    }
+}
+
+fn lasted(since: SystemTime, now: SystemTime, long: Duration) -> bool {
+    // A clock set back would otherwise put it off for as long.
+    now.duration_since(since).map_or(true, |for_| for_ >= long)
+}
+
+fn is_final(state: JoinState) -> bool {
+    matches!(state, JoinState::Joined | JoinState::Used | JoinState::Declined | JoinState::Ended)
+}
+
+fn has_problem(status: &Status, code: &str) -> bool {
+    status.health.as_ref().is_some_and(|h| h.problems.iter().any(|p| p == code))
+}
+
+fn is_down(status: &Status) -> bool {
+    status.health.as_ref().is_some_and(|h| h.level() == HealthLevel::Down)
+}
+
+fn in_space(status: &Status) -> bool {
+    status.mode() == Mode::Device && !has_problem(status, "no_space") && !has_problem(status, "joining")
+}
+
+fn is_lan(status: &Status) -> bool {
+    status.route_scope() == RouteScope::Overlay
+}
+
+fn kill_switch(status: &Status) -> api::KillSwitch {
+    status.kill_switch.clone().unwrap_or_default()
+}
+
+/// The kill switch is off, or on but not in place, where it applies.
+fn exposed(status: &Status) -> bool {
+    let kill_switch = kill_switch(status);
+    in_space(status) && !is_lan(status) && !(kill_switch.on && kill_switch.enforced)
+}
+
+fn no_server(status: &Status) -> bool {
+    has_problem(status, "no_link_up") || status.reach.as_ref().is_some_and(|r| r.relays > 0 && r.relays_up == 0)
+}
+
+/// The problems worth a line: those the rest of the look doesn't show.
+fn problems(status: &Status) -> Vec<String> {
+    let kill_switch = kill_switch(status);
+    let kill_switch_problem = saying(&format!("kill_switch_not_enforced:{}", kill_switch.error));
+    let mut lines = vec![];
+    // The service doesn't call it a problem before it has tried.
+    if exposed(status) && kill_switch.on {
+        lines.push(kill_switch_problem.clone());
+    }
+    let Some(health) = &status.health else { return lines };
+    for problem in &health.problems {
+        match problem.as_str() {
+            "stopped" | "starting" | "retrying" | "removed_from_space" | "no_link_up" | "neighbor_down" => {}
+            "dns_not_protected" if !health.dns_causes.is_empty() => lines.extend(health.dns_causes.iter().cloned()),
+            "transport_program_down" if !health.programs_down.is_empty() => {
+                lines.extend(health.programs_down.iter().map(|p| format!("{} doesn’t run", p.item)));
+            }
+            "kill_switch_not_enforced" => lines.push(kill_switch_problem.clone()),
+            _ => lines.push(saying(problem)),
+        }
+    }
+    lines
+}
+
+fn failure_text(failure: &Failure) -> String {
+    match failure {
+        Failure::NotInstalled => "Not installed".into(),
+        Failure::Stopped => "Not running".into(),
+        Failure::NotStarting(why) if why.is_empty() => "Not starting".into(),
+        Failure::NotStarting(why) => format!("Not starting: {why}"),
+        Failure::NotInGroup => "Not in the thinkpol group".into(),
+        Failure::NotAnswering => "Not answering".into(),
+        Failure::Refused(code) => saying(code),
+    }
+}
+
+/// A code of the service's in a few words, with its detail if it has one.
+fn saying(code: &str) -> String {
+    let (name, detail) = code.split_once(':').unwrap_or((code, ""));
+    let text = match name {
+        "already_in_space" => "Already in a space",
+        "apply_failed" => "Settings not applied",
+        "bad_address_rule" => "Not an address",
+        "bad_link" => "Not a whole link",
+        "bad_name" => "Name: small letters, digits and dashes",
+        "config_differs" => "config.json doesn’t fit the link",
+        "dns_no_upstream" | "dns_upstreams_stale" => "Some names may not resolve",
+        "dns_not_protected" => "DNS may go around the tunnel",
+        "entries_skipped" => "Some of the space can’t be used",
+        "exit_no_handshake" => "The exit doesn’t answer",
+        "fallback_only" => "Only for when the others fail",
+        "ipv6_guard_not_enforced" | "ipv6_guard_unsupported" => "IPv6 may go around the tunnel",
+        "kill_switch_not_enforced" if detail == "remove_failed" => "Kill switch still in place",
+        "kill_switch_not_enforced" => "Kill switch not in place",
+        "kill_switch_unsupported" => "Kill switch not possible here",
+        "membership_unknown" | "membership_check_failed" => "Group not checked",
+        "mode_mismatch" => "The space has this Mac as a server",
+        "no_exit" => "No exit offered",
+        "no_space" => "In no space",
+        "not_running" => "Not running",
+        "nothing_asked" => "Turn one of the two on",
+        "overlay_routes_ahead" => "Another network takes the space’s addresses",
+        "policy_rules_ahead" | "route_table_not_enforced" => "Traffic may go around the tunnel",
+        "route_records_corrupt" => "Old routes left behind",
+        "rule_chain_unavailable" => "A rule’s exit is missing",
+        "space_names_not_resolved" => "Names in the space may not resolve",
+        "split_tunnel_incomplete" | "split_tunnel_not_enforced" => "Split tunnel not in place",
+        "split_tunnel_unavailable" => "The space can’t do this split tunnel",
+        "start_failed" => "Can’t connect",
+        "transport_not_allowed" => "A transport isn’t in config.json",
+        "transport_program_down" => "A transport doesn’t run",
+        "unknown_exit" => "Exit no longer offered",
+        _ => {
+            let text = name.replace('_', " ");
+            let mut chars = text.chars();
+            let first = chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or(text);
+            return if detail.is_empty() { first } else { format!("{first}: {}", detail.trim()) };
+        }
+    };
+    match name {
+        // The other details say it again, or are the service's own words.
+        "start_failed" if !detail.is_empty() => format!("{text}: {}", detail.replace('_', " ")),
+        _ => text.into(),
+    }
+}
+
+/// A string of the service's or a link's as it may be shown: no control
+/// characters, and none that hide or turn others around, which could make a
+/// line read as another; short enough for a line.
+pub fn clean(text: &str) -> String {
+    let hidden = |c| matches!(c, '\u{ad}' | '\u{61c}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}');
+    text.chars().filter(|&c| !c.is_control() && !hidden(c)).take(100).collect()
+}
+
+/// The machine's own name as a space takes one: small letters, digits and
+/// dashes, 63 at most.
+pub fn machine_name(host: &str) -> String {
+    let mut name = String::new();
+    for c in host.chars().filter(|c| !matches!(c, '\'' | '’')) {
+        if c.is_ascii_alphanumeric() {
+            name.push(c.to_ascii_lowercase());
+        } else if !name.is_empty() && !name.ends_with('-') {
+            name.push('-');
+        }
+    }
+    name.truncate(63);
+    name.trim_end_matches('-').into()
+}
