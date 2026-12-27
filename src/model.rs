@@ -4,11 +4,12 @@
 use std::time::{Duration, SystemTime};
 
 use crate::service::api::{
-    self, AddressRule, HealthLevel, JoinProgress, JoinRequest, JoinState, Mode, RouteScope, Status, Tunnel,
+    self, AddressRule, HealthLevel, JoinProgress, JoinRequest, JoinState, Mode, RouteScope, Status, TransportChoice,
+    Tunnel,
 };
 use crate::service::{Action, Failure};
 
-/// A tunnel just up, or a transport just picked, has this long until a missing
+/// A tunnel just up, or transports just picked, have this long until a missing
 /// answer counts.
 const FIRST_ANSWER: Duration = Duration::from_secs(10);
 /// A kill switch on but not in place, which a retry may mend.
@@ -102,14 +103,35 @@ pub struct Relay {
     pub node_id: String,
     pub name: String,
     pub transports: Vec<api::RelayTransport>,
-    /// Empty for the space's order.
-    pub picked: String,
+    /// Neither off nor with an order: the space's order.
+    pub choice: TransportChoice,
     pub link: Link,
+}
+
+impl Relay {
+    /// What the button says.
+    pub fn choice_says(&self) -> String {
+        match &self.choice {
+            choice if choice.off => "Off".into(),
+            choice if choice.order.is_empty() => "Automatic".into(),
+            choice => choice.order.join(", "),
+        }
+    }
+
+    /// The choice after a click on a transport: in at the end, or out. None left is off.
+    pub fn ticked(&self, transport: &str) -> TransportChoice {
+        let mut order = self.choice.order.clone();
+        match order.iter().position(|t| t == transport) {
+            Some(i) => drop(order.remove(i)),
+            None => order.push(transport.into()),
+        }
+        TransportChoice { off: order.is_empty(), order }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Link {
-    /// There is none to speak of: not connected.
+    /// There is none to speak of: not connected, turned off, or just picked.
     Off,
     Up(String),
     Down,
@@ -163,7 +185,7 @@ pub struct Model {
     pending: Vec<(Option<u32>, Action)>,
     last_id: u32,
     failure: Option<String>,
-    /// The servers a transport was just picked for, and when.
+    /// The servers whose transports were just picked, and when.
     picks: Vec<(String, SystemTime)>,
 
     /// A link that was opened and waits for the form.
@@ -231,7 +253,8 @@ impl Model {
                 } else if !was_up {
                     self.up_since = Some(now);
                 }
-                self.first_answer_due = self.up_since.is_some_and(|since| !lasted(since, now, FIRST_ANSWER));
+                self.first_answer_due =
+                    !self.picks.is_empty() || self.up_since.is_some_and(|since| !lasted(since, now, FIRST_ANSWER));
                 self.starting = false;
                 if in_space(&status) {
                     self.join = None;
@@ -276,7 +299,9 @@ impl Model {
     pub fn done(&mut self, id: u32, result: Result<Status, Failure>, now: SystemTime) {
         for (pending, action) in self.pending.iter_mut().filter(|(pending, _)| *pending == Some(id)) {
             *pending = None;
-            if let (Action::Transport { node_id, .. }, Ok(_)) = (action, &result) {
+            if let (Action::Transports { node_id, choice }, Ok(_)) = (action, &result)
+                && !choice.off
+            {
                 self.picks.push((node_id.clone(), now));
             }
         }
@@ -564,9 +589,9 @@ impl Model {
                 Action::SplitTunnel(name) => controls.split_tunnel = (*name).into(),
                 Action::RouteScope(scope) => controls.lan = *scope == RouteScope::Overlay,
                 Action::Exit(exit) => controls.exit = exit.clone(),
-                Action::Transport { node_id, transport } => {
+                Action::Transports { node_id, choice } => {
                     for relay in controls.relays.iter_mut().filter(|r| r.node_id == *node_id) {
-                        relay.picked = transport.clone();
+                        relay.choice = choice.clone();
                     }
                 }
                 Action::AddressRules(rules) => controls.rules = rules.clone(),
@@ -575,37 +600,34 @@ impl Model {
         controls
     }
 
-    /// The transport picked for a server may still be on its way up.
+    /// The link over what was picked for a server may still be on its way up.
     fn tries_a_pick(&self, server: &str) -> bool {
-        let asked = |action: &Action| matches!(action, Action::Transport { node_id, .. } if node_id == server);
+        let asked = |action: &Action| matches!(action, Action::Transports { node_id, .. } if node_id == server);
         self.picks.iter().any(|(node_id, _)| node_id == server) || self.pending.iter().any(|(_, action)| asked(action))
     }
 }
 
 fn relay(status: &Status, relay: &api::Relay, shows_link: bool, tries_a_pick: bool) -> Relay {
     let neighbors = status.data_plane.iter().flat_map(|d| &d.neighbors);
+    let choice = relay.choice.clone().unwrap_or_default();
     let link = match neighbors.into_iter().find(|n| n.node_id == relay.node_id) {
-        _ if !shows_link => Link::Off,
+        _ if !shows_link || choice.off => Link::Off,
         Some(neighbor) if neighbor.up => {
             let active = neighbor.links.iter().find(|l| l.active);
             let transport = active.map(|l| l.transport.clone()).unwrap_or_default();
             let rtt = neighbor.rtt.and_then(|rtt| Duration::try_from(rtt).ok()).filter(|rtt| !rtt.is_zero());
             let delay = rtt.map(|rtt| format!("{} ms", rtt.as_millis().max(1)));
-            let missing = !tries_a_pick && ![&transport, ""].contains(&relay.picked.as_str());
-            let mut says =
-                [Some(transport).filter(|t| !t.is_empty()), delay].into_iter().flatten().collect::<Vec<_>>().join(", ");
-            if missing {
-                says += &format!(" · {}: no answer", relay.picked);
-            }
-            Link::Up(says)
+            let says = [Some(transport).filter(|t| !t.is_empty()), delay];
+            Link::Up(says.into_iter().flatten().collect::<Vec<_>>().join(", "))
         }
+        _ if tries_a_pick => Link::Off,
         _ => Link::Down,
     };
     Relay {
         node_id: relay.node_id.clone(),
         name: relay.name.clone(),
         transports: relay.transports.clone(),
-        picked: relay.picked.clone(),
+        choice,
         link,
     }
 }

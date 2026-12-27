@@ -41,7 +41,7 @@ pub enum Action {
     SplitTunnel(&'static str),
     RouteScope(RouteScope),
     Exit(String),
-    Transport { node_id: String, transport: String },
+    Transports { node_id: String, choice: api::TransportChoice },
     AddressRules(Vec<AddressRule>),
 }
 
@@ -116,8 +116,8 @@ pub async fn act(socket: &Path, action: Action) -> Result<Status, Failure> {
             call!("SetRouteScope", api::SetRouteScopeRequest { route_scope: scope.into() })
         }
         Action::Exit(exit) => call!("SetExit", api::SetExitRequest { exit }),
-        Action::Transport { node_id, transport } => {
-            call!("SetTransport", api::SetTransportRequest { node_id, transport })
+        Action::Transports { node_id, choice } => {
+            call!("SetTransports", api::SetTransportsRequest { node_id, choice: Some(choice) })
         }
         Action::AddressRules(rules) => call!("SetAddressRules", api::SetAddressRulesRequest { rules }),
     }?;

@@ -5,12 +5,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Sel};
-use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send};
+use objc2::{AnyThread, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
     NSBackingStoreType, NSBox, NSBoxType, NSButton, NSColor, NSControlStateValueOff, NSControlStateValueOn, NSFont,
-    NSLayoutAttribute, NSLayoutConstraintOrientation, NSLineBreakMode, NSMenuItem, NSPopUpButton, NSScrollView,
-    NSStackView, NSSwitch, NSTextField, NSTitlePosition, NSTitlebarSeparatorStyle, NSUserInterfaceLayoutOrientation,
-    NSView, NSWindow, NSWindowStyleMask,
+    NSLayoutAttribute, NSLayoutConstraintOrientation, NSLineBreakMode, NSMenuItem, NSMenuItemBadge, NSPopUpButton,
+    NSScrollView, NSStackView, NSSwitch, NSTextField, NSTitlePosition, NSTitlebarSeparatorStyle,
+    NSUserInterfaceLayoutOrientation, NSView, NSWindow, NSWindowStyleMask,
 };
 use objc2_foundation::{NSArray, NSDate, NSDateFormatter, NSEdgeInsets, NSPoint, NSRect, NSSize, NSString, ns_string};
 
@@ -229,6 +229,22 @@ pub fn add_items<'a>(popup: &NSPopUpButton, items: impl Iterator<Item = (&'a str
         item.setEnabled(enabled);
         menu.addItem(&item);
     }
+}
+
+pub fn add_line(popup: &NSPopUpButton) {
+    if let Some(menu) = popup.menu() {
+        menu.addItem(&NSMenuItem::separatorItem(popup.mtm()));
+    }
+}
+
+/// The item's check mark, and its place in an order at the end of its row.
+pub fn tick(popup: &NSPopUpButton, index: usize, ticked: bool, place: Option<usize>) {
+    let Some(item) = popup.itemAtIndex(index as isize) else { return };
+    item.setState(if ticked { NSControlStateValueOn } else { NSControlStateValueOff });
+    let badge = |place: usize| {
+        NSMenuItemBadge::initWithString(NSMenuItemBadge::alloc(), &NSString::from_str(&place.to_string()))
+    };
+    item.setBadge(place.map(badge).as_deref());
 }
 
 pub fn select(popup: &NSPopUpButton, index: Option<usize>) {

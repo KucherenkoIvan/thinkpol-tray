@@ -9,7 +9,7 @@ use thinkpol_tray::service;
 
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
-use service::api::{self, AddressAction, AddressRule, JoinState, RouteScope, Status, Tunnel};
+use service::api::{self, AddressAction, AddressRule, JoinState, RouteScope, Status, TransportChoice, Tunnel};
 use service::{Action, Failure, act, join, quit, start, stop_join, watch, watch_join};
 use standin::scenes::scene;
 use standin::{StandIn, start_socket};
@@ -74,6 +74,7 @@ fn every_action_reaches_the_service_and_is_answered_with_its_status() {
         let service = stand_in("disconnected");
         service.serve(&folder.socket());
         let mut status = Status::default();
+        let order = TransportChoice { order: vec!["udp".into(), "reality".into()], ..Default::default() };
         for action in [
             Action::Connect,
             Action::KillSwitch(false),
@@ -82,14 +83,14 @@ fn every_action_reaches_the_service_and_is_answered_with_its_status() {
             Action::SplitTunnel("domestic-direct"),
             Action::RouteScope(RouteScope::Overlay),
             Action::Exit("relay-2".into()),
-            Action::Transport { node_id: "a1".into(), transport: "udp".into() },
+            Action::Transports { node_id: "a1".into(), choice: order.clone() },
             Action::AddressRules(vec![AddressRule { prefix: "192.0.2.1".into(), action: AddressAction::Block.into() }]),
         ] {
             status = act(&folder.socket(), action).await.unwrap();
         }
         assert_eq!((status.tunnel(), status.route_scope()), (Tunnel::Running, RouteScope::Overlay));
         assert_eq!((status.split_tunnel.as_str(), status.exit.as_str()), ("domestic-direct", "relay-2"));
-        assert_eq!(status.relays[0].picked, "udp");
+        assert_eq!(status.relays[0].choice, Some(order));
         let status = act(&folder.socket(), Action::Disconnect).await.unwrap();
         assert_eq!(status.tunnel(), Tunnel::Stopped);
         assert_eq!(
@@ -102,7 +103,7 @@ fn every_action_reaches_the_service_and_is_answered_with_its_status() {
                 "SetSplitTunnel domestic-direct",
                 "SetRouteScope ROUTE_SCOPE_OVERLAY",
                 "SetExit relay-2",
-                "SetTransport a1 udp",
+                "SetTransports a1 udp reality",
                 "SetAddressRules 192.0.2.1 ADDRESS_ACTION_BLOCK",
                 "Disconnect"
             ]

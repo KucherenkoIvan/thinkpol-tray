@@ -8,9 +8,9 @@ use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSAppearanceCustomization, NSApplication, NSButton, NSClickGestureRecognizer, NSColor, NSControlSize,
-    NSControlStateValueOn, NSFont, NSFontWeightRegular, NSFontWeightSemibold, NSMenuItem, NSPopUpButton,
-    NSSegmentSwitchTracking, NSSegmentedControl, NSStackView, NSSwitch, NSTextAlignment, NSTextField,
-    NSUserInterfaceLayoutOrientation, NSView, NSWindow, NSWindowButton, NSWindowDelegate, NSWindowStyleMask,
+    NSControlStateValueOn, NSFont, NSFontWeightRegular, NSFontWeightSemibold, NSPopUpButton, NSSegmentSwitchTracking,
+    NSSegmentedControl, NSStackView, NSSwitch, NSTextAlignment, NSTextField, NSUserInterfaceLayoutOrientation, NSView,
+    NSWindow, NSWindowButton, NSWindowDelegate, NSWindowStyleMask,
 };
 use objc2_core_foundation::CGPoint;
 use objc2_foundation::{
@@ -25,7 +25,7 @@ use super::{app, on_main, resolved, text};
 use crate::menu::{ALLOW, Command, SPLIT_TUNNELS};
 use crate::model::{Controls, Eye, Link, Look, Motion, Page, Relay, Tint, machine_name};
 use crate::service::Action;
-use crate::service::api::{AddressAction, AddressRule, JoinRequest, RouteScope};
+use crate::service::api::{AddressAction, AddressRule, JoinRequest, RouteScope, TransportChoice};
 
 const WIDTH: f64 = 424.0;
 const MARGIN: f64 = 16.0;
@@ -43,6 +43,11 @@ const EXIT: isize = 5;
 const SPLIT_TUNNEL: isize = 6;
 const RELAY: isize = 10_000;
 const RULE: isize = 20_000;
+
+/// Where a relay's menu has what: the button's title, Automatic, a line, the
+/// transports, a line, Off.
+const AUTOMATIC: usize = 1;
+const TRANSPORTS: usize = 3;
 
 define_class!(
     /// The big eye on its tile.
@@ -119,7 +124,7 @@ impl Shape {
             Page::Nothing => Shape::Nothing,
             Page::NotAllowed => Shape::NotAllowed,
             Page::Space(controls) => {
-                let bare = |r: &Relay| Relay { picked: String::new(), link: Link::Off, ..r.clone() };
+                let bare = |r: &Relay| Relay { choice: TransportChoice::default(), link: Link::Off, ..r.clone() };
                 Shape::Space {
                     exits: controls.exits.clone(),
                     other_exit: other_exit(controls),
@@ -398,12 +403,11 @@ impl Window {
             }
             RELAY.. => {
                 let relay = controls.relays.get((tag - RELAY) as usize)?;
-                // The first is the space's order, the second the line under it.
-                let transport = match index {
-                    0 => String::new(),
-                    _ => relay.transports.get(index.checked_sub(2)?)?.transport.clone(),
+                let choice = match relay.transports.get(index.wrapping_sub(TRANSPORTS)) {
+                    Some(t) => relay.ticked(&t.transport),
+                    None => TransportChoice { off: index != AUTOMATIC, ..Default::default() },
                 };
-                Some(Action::Transport { node_id: relay.node_id.clone(), transport })
+                Some(Action::Transports { node_id: relay.node_id.clone(), choice })
             }
             _ => None,
         }
@@ -521,12 +525,13 @@ impl Window {
         for (i, relay) in controls.relays.iter().enumerate() {
             let name = if relay.name.is_empty() { &relay.node_id } else { &relay.name };
             let transports = relay.transports.iter().map(|t| (t.transport.as_str(), !t.fallback_only));
-            let popup =
-                self.popup(RELAY + i as isize, &format!("Transport to {name}"), [("Automatic", true)].into_iter());
-            if let Some(menu) = popup.menu() {
-                menu.addItem(&NSMenuItem::separatorItem(mtm));
-            }
+            let first = [("", true), ("Automatic", true)].into_iter();
+            let popup = self.popup(RELAY + i as isize, &format!("Transports to {name}"), first);
+            popup.setPullsDown(true);
+            add_line(&popup);
             add_items(&popup, transports);
+            add_line(&popup);
+            add_items(&popup, [("Off", true)].into_iter());
             let link = label("", mtm);
             rows.push(row(&two_lines(&label(name, mtm), &link, mtm), &[&popup], mtm));
             relays.push((link, popup));
@@ -815,6 +820,20 @@ fn other_exit(controls: &Controls) -> Option<String> {
     (!controls.exits.contains(&controls.exit)).then(|| other.into())
 }
 
+fn show_choice(popup: &NSPopUpButton, relay: &Relay) {
+    let TransportChoice { off, order } = &relay.choice;
+    if let Some(title) = popup.itemAtIndex(0) {
+        title.setTitle(&text(&relay.choice_says()));
+    }
+    tick(popup, AUTOMATIC, !off && order.is_empty(), None);
+    for (i, t) in relay.transports.iter().enumerate() {
+        let place = order.iter().position(|name| *name == t.transport);
+        tick(popup, TRANSPORTS + i, place.is_some(), place.map(|place| place + 1));
+    }
+    tick(popup, TRANSPORTS + relay.transports.len() + 1, *off, None);
+    popup.synchronizeTitleAndSelectedItem();
+}
+
 fn update_space(views: &SpaceViews, controls: &Controls) {
     let tunnel = !controls.lan;
     set(&views.on, controls.on);
@@ -832,8 +851,7 @@ fn update_space(views: &SpaceViews, controls: &Controls) {
     views.addresses.setAttributedTitle(&styled(&format!("{count}  ›"), &color, &font));
     views.addresses.setEnabled(tunnel);
     for ((line, popup), relay) in views.relays.iter().zip(&controls.relays) {
-        let transport = relay.transports.iter().position(|t| t.transport == relay.picked);
-        select(popup, Some(transport.map_or(0, |i| i + 2)));
+        show_choice(popup, relay);
         line.setHidden(relay.link == Link::Off);
         let (dot, says) = match &relay.link {
             Link::Off => continue,
