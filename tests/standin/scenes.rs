@@ -87,7 +87,7 @@ pub fn scene(name: &str) -> Option<State> {
             let data_plane = status.data_plane.get_or_insert_default();
             data_plane.neighbors.push(neighbor("c3", "p2p", 7));
             let peer = |id: &str, name: &str| Peer { node_id: id.into(), name: name.into(), ..Default::default() };
-            data_plane.peers = vec![peer("a1", "relay-home"), peer("c3", "old-laptop"), peer("d4", "phone")];
+            data_plane.peers = vec![peer("d4", "phone"), peer("c3", "old-laptop")];
         }
         "no exit in use" => status.exit.clear(),
         "no exit" => {
