@@ -635,7 +635,6 @@ fn relay(status: &Status, relay: &api::Relay, shows_link: bool, tries_a_pick: bo
     }
 }
 
-/// The neighbors that are no servers.
 fn devices(status: &Status) -> Vec<Device> {
     let Some(data_plane) = &status.data_plane else { return vec![] };
     let open = data_plane.neighbors.iter().filter(|n| n.up && status.relays.iter().all(|r| r.node_id != n.node_id));

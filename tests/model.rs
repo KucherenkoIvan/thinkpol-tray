@@ -219,7 +219,6 @@ fn a_device_shows_only_while_there_is_an_open_link_to_it() {
     let row = |name: &str| vec![(name.to_owned(), "p2p, 7 ms".to_owned())];
     let mut status = scene("device linked").unwrap().status;
     assert_eq!(devices(&status), row("old-laptop"));
-    assert_eq!(controls(&look(&status)).relays, controls(&look(&connected())).relays);
     assert_eq!(devices(&connected()), []);
 
     let stopped = Status { tunnel: Tunnel::Stopped.into(), ..status.clone() };

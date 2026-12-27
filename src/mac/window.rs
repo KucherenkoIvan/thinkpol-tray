@@ -165,8 +165,8 @@ struct DeviceRows {
     title: Retained<NSTextField>,
     frame: Retained<NSView>,
     group: Retained<Column>,
-    /// How many of the group's views are the servers'.
-    servers: usize,
+    /// How many views the servers' rows and their lines are.
+    server_views: usize,
     /// Each device's name, and the line about its link.
     shown: RefCell<Vec<(String, Retained<NSTextField>)>>,
 }
@@ -176,7 +176,7 @@ impl DeviceRows {
         let mut shown = self.shown.borrow_mut();
         if !shown.iter().map(|(name, _)| name).eq(devices.iter().map(|d| &d.name)) {
             let mtm = self.group.mtm();
-            keep_first(&self.group, self.servers);
+            keep_first(&self.group, self.server_views);
             *shown = devices.iter().map(|d| (d.name.clone(), label("", mtm))).collect();
             let rows = shown.iter().map(|(name, link)| row(&two_lines(&label(name, mtm), link, mtm), &[], mtm));
             add_rows(&self.group, &rows.collect::<Vec<_>>(), mtm);
@@ -184,7 +184,7 @@ impl DeviceRows {
         for ((_, line), device) in shown.iter().zip(devices) {
             show_link(line, &NSColor::systemGreenColor(), &device.link);
         }
-        let none = self.servers == 0 && devices.is_empty();
+        let none = self.server_views == 0 && devices.is_empty();
         self.title.setHidden(none);
         self.frame.setHidden(none);
     }
@@ -570,8 +570,8 @@ impl Window {
         }
         let title = self.add_title("Connections");
         let (frame, group) = self.add_group(&rows);
-        let servers = group.arrangedSubviews().len();
-        let devices = DeviceRows { title, frame, group, servers, shown: RefCell::default() };
+        let server_views = group.arrangedSubviews().len();
+        let devices = DeviceRows { title, frame, group, server_views, shown: RefCell::default() };
 
         let small = |tag, name: &str| self.switch(tag, name, NSControlSize::Small);
         let kill_switch = small(KILL_SWITCH, "Kill switch");
