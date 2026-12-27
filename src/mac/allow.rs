@@ -47,11 +47,13 @@ fn user() -> Option<String> {
 
 /// AppleScript that adds the user to the group. The kernel would keep its
 /// answer that they aren't in it for up to two minutes, unless told to ask again.
+/// It fails when they aren't in it afterwards: one who already was is no failure.
 fn adding(user: &str) -> String {
     // In quotes for the shell, and then all of it for AppleScript.
     let user = format!("'{}'", user.replace('\'', r"'\''"));
     let add = format!("/usr/sbin/dseditgroup -o edit -a {user} -t user thinkpol");
-    let command = format!("{add} && /usr/bin/dsmemberutil flushcache");
+    let check = format!("/usr/sbin/dseditgroup -o checkmember -m {user} thinkpol");
+    let command = format!("{add}; /usr/bin/dsmemberutil flushcache; {check}");
     format!("do shell script \"{}\"", command.replace('\\', r"\\").replace('"', "\\\""))
 }
 
@@ -101,10 +103,13 @@ mod tests {
             // Says the words instead of changing the group.
             let script = adding(name)
                 .replace("/usr/sbin/dseditgroup", "/usr/bin/printf '[%s]'")
-                .replace("/usr/bin/dsmemberutil flushcache", "/bin/echo .");
+                .replace("/usr/bin/dsmemberutil flushcache", "/usr/bin/printf ' then '");
             assert!(!script.contains("/dse") && !script.contains("/dsm"));
             let words = said(Command::new("/usr/bin/osascript").args(["-e", &script]));
-            assert_eq!(words, format!("[-o][edit][-a][{name}][-t][user][thinkpol]."));
+            assert_eq!(
+                words,
+                format!("[-o][edit][-a][{name}][-t][user][thinkpol] then [-o][checkmember][-m][{name}][thinkpol]")
+            );
         }
     }
 

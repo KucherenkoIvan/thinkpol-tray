@@ -211,7 +211,11 @@ impl Model {
     pub fn heard(&mut self, answer: Result<Status, Failure>, now: SystemTime) -> bool {
         // A service that is down can't be told from one that refuses this user.
         let opening = self.opening;
-        self.opening &= answer == Err(Failure::NotInGroup);
+        let refused = answer == Err(Failure::NotInGroup);
+        self.opening &= refused;
+        if !refused && matches!(self.service, Service::Failed(Failure::NotInGroup)) {
+            self.failure = None;
+        }
         self.pending.retain(|(id, _)| id.is_some());
         match answer {
             Ok(status) => {

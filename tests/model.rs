@@ -260,6 +260,12 @@ fn a_user_outside_the_group_can_be_allowed() {
 
     model.asked_to_allow(Answer::Failed);
     assert!(model.look().failure.is_some() && offers(&model));
+    // An administrator may add them elsewhere all the same.
+    model.heard(Ok(connected()), at(1));
+    assert_eq!(model.look(), look(&connected()));
+
+    model.heard(Err(Failure::NotInGroup), at(2));
+    model.asked_to_allow(Answer::Failed);
     let before = {
         model.asked_to_allow(Answer::Cancelled);
         model.look()
