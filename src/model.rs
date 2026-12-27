@@ -8,7 +8,8 @@ use crate::service::api::{
 };
 use crate::service::{Action, Failure};
 
-/// A tunnel just up has this long until a missing answer counts.
+/// A tunnel just up, or a transport just picked, has this long until a missing
+/// answer counts.
 const FIRST_ANSWER: Duration = Duration::from_secs(10);
 /// A kill switch on but not in place, which a retry may mend.
 const NOT_IN_PLACE_FOR: Duration = Duration::from_secs(10);
@@ -162,6 +163,8 @@ pub struct Model {
     pending: Vec<(Option<u32>, Action)>,
     last_id: u32,
     failure: Option<String>,
+    /// The servers a transport was just picked for, and when.
+    picks: Vec<(String, SystemTime)>,
 
     /// A link that was opened and waits for the form.
     pub link: Option<String>,
@@ -189,6 +192,7 @@ impl Model {
             pending: vec![],
             last_id: 0,
             failure: None,
+            picks: vec![],
             link: None,
             join: None,
             join_watched: false,
@@ -217,6 +221,7 @@ impl Model {
             self.failure = None;
         }
         self.pending.retain(|(id, _)| id.is_some());
+        self.picks.retain(|(_, since)| !lasted(*since, now, FIRST_ANSWER));
         match answer {
             Ok(status) => {
                 self.away_since = None;
@@ -269,8 +274,11 @@ impl Model {
     }
 
     pub fn done(&mut self, id: u32, result: Result<Status, Failure>, now: SystemTime) {
-        for (pending, _) in self.pending.iter_mut().filter(|(pending, _)| *pending == Some(id)) {
+        for (pending, action) in self.pending.iter_mut().filter(|(pending, _)| *pending == Some(id)) {
             *pending = None;
+            if let (Action::Transport { node_id, .. }, Ok(_)) = (action, &result) {
+                self.picks.push((node_id.clone(), now));
+            }
         }
         match result {
             Ok(status) => drop(self.heard(Ok(status), now)),
@@ -536,7 +544,11 @@ impl Model {
             exit: status.exit.clone(),
             split_tunnel: status.split_tunnel.clone(),
             rules: status.address_rules.clone(),
-            relays: status.relays.iter().map(|r| relay(status, r, shows_links)).collect(),
+            relays: status
+                .relays
+                .iter()
+                .map(|r| relay(status, r, shows_links, self.tries_a_pick(&r.node_id)))
+                .collect(),
             kill_switch: kill_switch.on,
             allow_lan: kill_switch.allow_lan,
             connect_on_boot: status.connect_on_boot,
@@ -562,9 +574,15 @@ impl Model {
         }
         controls
     }
+
+    /// The transport picked for a server may still be on its way up.
+    fn tries_a_pick(&self, server: &str) -> bool {
+        let asked = |action: &Action| matches!(action, Action::Transport { node_id, .. } if node_id == server);
+        self.picks.iter().any(|(node_id, _)| node_id == server) || self.pending.iter().any(|(_, action)| asked(action))
+    }
 }
 
-fn relay(status: &Status, relay: &api::Relay, shows_link: bool) -> Relay {
+fn relay(status: &Status, relay: &api::Relay, shows_link: bool, tries_a_pick: bool) -> Relay {
     let neighbors = status.data_plane.iter().flat_map(|d| &d.neighbors);
     let link = match neighbors.into_iter().find(|n| n.node_id == relay.node_id) {
         _ if !shows_link => Link::Off,
@@ -573,9 +591,13 @@ fn relay(status: &Status, relay: &api::Relay, shows_link: bool) -> Relay {
             let transport = active.map(|l| l.transport.clone()).unwrap_or_default();
             let rtt = neighbor.rtt.and_then(|rtt| Duration::try_from(rtt).ok()).filter(|rtt| !rtt.is_zero());
             let delay = rtt.map(|rtt| format!("{} ms", rtt.as_millis().max(1)));
-            Link::Up(
-                [Some(transport).filter(|t| !t.is_empty()), delay].into_iter().flatten().collect::<Vec<_>>().join(", "),
-            )
+            let missing = !tries_a_pick && ![&transport, ""].contains(&relay.picked.as_str());
+            let mut says =
+                [Some(transport).filter(|t| !t.is_empty()), delay].into_iter().flatten().collect::<Vec<_>>().join(", ");
+            if missing {
+                says += &format!(" · {}: no answer", relay.picked);
+            }
+            Link::Up(says)
         }
         _ => Link::Down,
     };
