@@ -4,8 +4,8 @@ use std::time::{Duration, SystemTime};
 
 use super::State;
 use crate::service::api::{
-    AddressAction, AddressRule, DataPlane, Exit, Health, HealthLevel, JoinState, KillSwitch, Link, Mode, Neighbor,
-    Peer, Reach, Relay, RelayTransport, RouteScope, Status, TransportChoice, Tunnel,
+    AddressAction, AddressRule, ConnectionState, DataPlane, Exit, Health, HealthLevel, JoinState, KillSwitch, Link,
+    Mode, Neighbor, Peer, Reach, Relay, RelayTransport, RouteScope, Status, TransportChoice,
 };
 
 /// Also: "stopped" and "not starting", which only a start socket plays, and
@@ -25,7 +25,7 @@ pub const SCENES: [&str; 24] = [
     "used",
     "ended",
     "problems",
-    "exit silent",
+    "exit node silent",
     "transport silent",
     "transports picked",
     "device linked",
@@ -43,10 +43,10 @@ pub fn scene(name: &str) -> Option<State> {
     let kill_switch = status.kill_switch.as_mut()?;
     match name {
         "connected" => {}
-        "disconnected" => status.tunnel = Tunnel::Stopped.into(),
-        "connecting" => status.tunnel = Tunnel::Starting.into(),
+        "disconnected" => status.connection = ConnectionState::Stopped.into(),
+        "connecting" => status.connection = ConnectionState::Starting.into(),
         "no server answers" => silent(status),
-        "lan" => status.route_scope = RouteScope::Overlay.into(),
+        "lan" => status.route_scope = RouteScope::Lan.into(),
         "kill switch off" => kill_switch.on = false,
         "no space" => *status = no_space(),
         "reaching" | "waiting" | "approved" | "declined" | "used" | "ended" => {
@@ -68,7 +68,7 @@ pub fn scene(name: &str) -> Option<State> {
                 ..Default::default()
             });
         }
-        "exit silent" => down(status, "exit_no_handshake"),
+        "exit node silent" => down(status, "exit_node_no_handshake"),
         "transport silent" => {
             status.relays[0].choice = Some(TransportChoice { order: vec!["reality".into()], ..Default::default() });
             status.data_plane.get_or_insert_default().neighbors[0].up = false;
@@ -93,18 +93,19 @@ pub fn scene(name: &str) -> Option<State> {
         "no exit" => {
             status.exits.clear();
             status.exit.clear();
-            status.route_scope = RouteScope::Overlay.into();
+            status.route_scope = RouteScope::Lan.into();
         }
         "retrying" => {
-            status.tunnel = Tunnel::Retrying.into();
+            status.connection = ConnectionState::Retrying.into();
             down(status, "retrying");
         }
         "removed" => {
-            status.tunnel = Tunnel::Removed.into();
+            status.connection = ConnectionState::Removed.into();
             down(status, "removed_from_space");
         }
         "server" => {
-            *status = Status { mode: Mode::Server.into(), tunnel: Tunnel::Serving.into(), ..Default::default() }
+            *status =
+                Status { mode: Mode::Server.into(), connection: ConnectionState::Serving.into(), ..Default::default() }
         }
         "not in group" => state.closed = true,
         _ => return None,
@@ -128,11 +129,17 @@ pub fn connected() -> Status {
     };
     Status {
         mode: Mode::Device.into(),
-        tunnel: Tunnel::Running.into(),
+        connection: ConnectionState::Running.into(),
         space_name: "home".into(),
-        route_scope: RouteScope::All.into(),
+        route_scope: RouteScope::Tunnel.into(),
         split_tunnel: "space".into(),
-        kill_switch: Some(KillSwitch { on: true, enforced: true, active: true, allow_lan: true, ..Default::default() }),
+        kill_switch: Some(KillSwitch {
+            on: true,
+            enforced: true,
+            active: true,
+            allow_local_network: true,
+            ..Default::default()
+        }),
         connect_on_boot: true,
         exits: ["relay-home", "relay-2"].map(|name| Exit { name: name.into() }).into(),
         exit: "relay-home".into(),
@@ -161,7 +168,8 @@ fn neighbor(id: &str, transport: &str, ms: u64) -> Neighbor {
 }
 
 pub fn no_space() -> Status {
-    let mut status = Status { mode: Mode::Device.into(), tunnel: Tunnel::Stopped.into(), ..Default::default() };
+    let mut status =
+        Status { mode: Mode::Device.into(), connection: ConnectionState::Stopped.into(), ..Default::default() };
     down(&mut status, "no_space");
     status
 }

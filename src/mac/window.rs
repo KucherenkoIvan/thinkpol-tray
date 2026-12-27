@@ -37,7 +37,7 @@ const RULES: [(AddressAction, &str); 3] =
 /// the last two.
 const CONNECTED: isize = 1;
 const KILL_SWITCH: isize = 2;
-const ALLOW_LAN: isize = 3;
+const ALLOW_LOCAL_NETWORK: isize = 3;
 const CONNECT_AT_START: isize = 4;
 const EXIT: isize = 5;
 const SPLIT_TUNNEL: isize = 6;
@@ -153,7 +153,7 @@ struct SpaceViews {
     relays: Vec<(Retained<NSTextField>, Retained<NSPopUpButton>)>,
     devices: DeviceRows,
     kill_switch: Retained<NSSwitch>,
-    allow_lan: Retained<NSSwitch>,
+    allow_local_network: Retained<NSSwitch>,
     connect_on_boot: Retained<NSSwitch>,
     /// The names of what doesn't apply in the mode LAN.
     tunnel_only: Vec<Retained<NSTextField>>,
@@ -194,14 +194,14 @@ struct JoinViews {
     /// None when a link was opened.
     link: Option<Retained<NSTextField>>,
     name: Retained<NSTextField>,
-    overlay: Retained<NSSwitch>,
+    lan: Retained<NSSwitch>,
     tunnel: Retained<NSSwitch>,
     kill_switch: Retained<NSSwitch>,
     kill_switch_name: Retained<NSTextField>,
 }
 
 struct JoiningViews {
-    code: Retained<NSTextField>,
+    join_code: Retained<NSTextField>,
     until: Retained<NSTextField>,
 }
 
@@ -263,7 +263,7 @@ define_class!(
                 CONNECTED if on => Action::Connect,
                 CONNECTED => Action::Disconnect,
                 KILL_SWITCH => Action::KillSwitch(on),
-                ALLOW_LAN => Action::AllowLan(on),
+                ALLOW_LOCAL_NETWORK => Action::AllowLocalNetwork(on),
                 CONNECT_AT_START => Action::ConnectOnBoot(on),
                 _ => return,
             });
@@ -272,7 +272,7 @@ define_class!(
         #[unsafe(method(modePicked:))]
         fn mode_picked(&self, mode: &NSSegmentedControl) {
             let lan = mode.selectedSegment() == 1;
-            app().act(Action::RouteScope(if lan { RouteScope::Overlay } else { RouteScope::All }));
+            app().act(Action::RouteScope(if lan { RouteScope::Lan } else { RouteScope::Tunnel }));
         }
 
         #[unsafe(method(picked:))]
@@ -336,7 +336,7 @@ define_class!(
                 app().join(JoinRequest {
                     link: form.link.as_ref().map(|field| typed(field)).unwrap_or_default(),
                     name: typed(&form.name),
-                    overlay: is_on(&form.overlay),
+                    lan: is_on(&form.lan),
                     tunnel: is_on(&form.tunnel),
                     kill_switch: is_on(&form.kill_switch),
                 });
@@ -575,12 +575,12 @@ impl Window {
 
         let small = |tag, name: &str| self.switch(tag, name, NSControlSize::Small);
         let kill_switch = small(KILL_SWITCH, "Kill switch");
-        let allow_lan = small(ALLOW_LAN, "Allow local network");
+        let allow_local_network = small(ALLOW_LOCAL_NETWORK, "Allow local network");
         let connect_on_boot = small(CONNECT_AT_START, "Connect at start");
         self.add_title("This Mac");
         self.add_group(&[
             tunnel_row("Kill switch", &kill_switch),
-            tunnel_row("Allow local network", &allow_lan),
+            tunnel_row("Allow local network", &allow_local_network),
             row(&label("Connect at start", mtm), &[&connect_on_boot], mtm),
         ]);
         SpaceViews {
@@ -592,7 +592,7 @@ impl Window {
             relays,
             devices,
             kill_switch,
-            allow_lan,
+            allow_local_network,
             connect_on_boot,
             tunnel_only,
         }
@@ -606,18 +606,18 @@ impl Window {
             switch
         };
         let form = JoinViews {
-            link: asks_link.then(|| field("", "thinkpol://join/…", "Link", 220.0, mtm)),
+            link: asks_link.then(|| field("", "thinkpol://join/…", "Join link", 220.0, mtm)),
             name: field(&machine_name(&host_name()), "", "Name", 172.0, mtm),
-            overlay: switch("Reach other machines"),
+            lan: switch("Reach other nodes"),
             tunnel: switch("Internet through the space"),
             kill_switch: switch("Kill switch"),
             kill_switch_name: label("Kill switch", mtm),
         };
         unsafe { form.tunnel.setAction(Some(sel!(internetToggled:))) };
         let mut rows = vec![];
-        rows.extend(form.link.as_ref().map(|link| row(&label("Link", mtm), &[link], mtm)));
+        rows.extend(form.link.as_ref().map(|link| row(&label("Join link", mtm), &[link], mtm)));
         rows.push(row(&label("Name", mtm), &[&form.name], mtm));
-        rows.push(row(&label("Reach other machines", mtm), &[&form.overlay], mtm));
+        rows.push(row(&label("Reach other nodes", mtm), &[&form.lan], mtm));
         rows.push(row(&label("Internet through the space", mtm), &[&form.tunnel], mtm));
         rows.push(row(&form.kill_switch_name, &[&form.kill_switch], mtm));
         self.add_group(&rows);
@@ -633,14 +633,14 @@ impl Window {
 
     fn joining(&self) -> JoiningViews {
         let mtm = self.mtm();
-        let views = JoiningViews { code: label("", mtm), until: label("", mtm) };
+        let views = JoiningViews { join_code: label("", mtm), until: label("", mtm) };
         let semibold = unsafe { NSFontWeightSemibold };
-        views.code.setFont(Some(&NSFont::monospacedDigitSystemFontOfSize_weight(34.0, semibold)));
-        views.code.setAlignment(NSTextAlignment::Center);
-        let digits = row(&views.code, &[], mtm);
+        views.join_code.setFont(Some(&NSFont::monospacedDigitSystemFontOfSize_weight(34.0, semibold)));
+        views.join_code.setAlignment(NSTextAlignment::Center);
+        let digits = row(&views.join_code, &[], mtm);
         sized(&digits, None, Some(66.0));
         views.until.setTextColor(Some(&NSColor::secondaryLabelColor()));
-        let whom = label("whoever sent the link", mtm);
+        let whom = label("whoever sent the join link", mtm);
         whom.setTextColor(Some(&NSColor::secondaryLabelColor()));
         self.add_group(&[
             digits,
@@ -670,9 +670,9 @@ impl Window {
 
         match (&views.page, &look.page) {
             (PageViews::Space(views), Page::Space(controls)) => update_space(views, controls),
-            (PageViews::Joining(views), Page::Joining { code, until, .. }) => {
+            (PageViews::Joining(views), Page::Joining { join_code, until, .. }) => {
                 self.ivars().window.setTitle(&text(&look.title));
-                views.code.setStringValue(&text(if code.is_empty() { "– – –" } else { code }));
+                views.join_code.setStringValue(&text(if join_code.is_empty() { "– – –" } else { join_code }));
                 views.until.setStringValue(&until.map(date).unwrap_or_default());
             }
             _ => {}
@@ -908,8 +908,8 @@ fn update_space(views: &SpaceViews, controls: &Controls) {
     // Off as they show in LAN, where neither applies.
     set(&views.kill_switch, controls.kill_switch && tunnel);
     views.kill_switch.setEnabled(tunnel);
-    set(&views.allow_lan, controls.allow_lan && tunnel);
-    views.allow_lan.setEnabled(tunnel);
+    set(&views.allow_local_network, controls.allow_local_network && tunnel);
+    views.allow_local_network.setEnabled(tunnel);
     set(&views.connect_on_boot, controls.connect_on_boot);
     views.tunnel_only.iter().for_each(|name| grey(name, !tunnel));
 }

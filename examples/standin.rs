@@ -90,7 +90,7 @@ async fn serve(service: StandIn, socket: PathBuf, name: String, down: bool) {
         start.notified().await;
         service.change(|s| {
             s.ended = false;
-            s.status.tunnel = service::api::Tunnel::Stopped.into();
+            s.status.connection = service::api::ConnectionState::Stopped.into();
             s.status.kill_switch.get_or_insert_default().on = false;
         });
     }

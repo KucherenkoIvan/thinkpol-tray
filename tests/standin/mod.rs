@@ -15,7 +15,7 @@ use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
-use crate::service::api::{self, JoinProgress, JoinState, RouteScope, Status, Tunnel};
+use crate::service::api::{self, ConnectionState, JoinProgress, JoinState, RouteScope, Status};
 
 type Change = Box<dyn FnOnce(&mut State)>;
 
@@ -110,8 +110,8 @@ impl StandIn {
             tokio::time::sleep(self.change(|s| s.connects_in)).await;
             // Unless it was disconnected meanwhile.
             self.change(|s| {
-                if s.status.tunnel() == Tunnel::Starting {
-                    s.status.tunnel = Tunnel::Running.into()
+                if s.status.connection() == ConnectionState::Starting {
+                    s.status.connection = ConnectionState::Running.into()
                 }
             });
         }
@@ -186,8 +186,8 @@ impl State {
         // The calls with a toggle have the same request.
         let on = || read::<api::SetKillSwitchRequest>(message).on;
         let (call, change): (String, Change) = match method {
-            "Connect" => (String::new(), Box::new(|s| s.status.tunnel = Tunnel::Starting.into())),
-            "Disconnect" => (String::new(), Box::new(|s| s.status.tunnel = Tunnel::Stopped.into())),
+            "Connect" => (String::new(), Box::new(|s| s.status.connection = ConnectionState::Starting.into())),
+            "Disconnect" => (String::new(), Box::new(|s| s.status.connection = ConnectionState::Stopped.into())),
             "SetKillSwitch" => {
                 let on = on();
                 let set = move |s: &mut State| {
@@ -196,9 +196,12 @@ impl State {
                 };
                 (on.to_string(), Box::new(set))
             }
-            "SetAllowLAN" => {
+            "SetAllowLocalNetwork" => {
                 let on = on();
-                (on.to_string(), Box::new(move |s| s.status.kill_switch.get_or_insert_default().allow_lan = on))
+                (
+                    on.to_string(),
+                    Box::new(move |s| s.status.kill_switch.get_or_insert_default().allow_local_network = on),
+                )
             }
             "SetConnectOnBoot" => {
                 let on = on();
@@ -210,7 +213,7 @@ impl State {
             }
             "SetRouteScope" => {
                 let scope = read::<api::SetRouteScopeRequest>(message).route_scope();
-                if scope == RouteScope::All && self.status.exits.is_empty() {
+                if scope == RouteScope::Tunnel && self.status.exits.is_empty() {
                     return Some("no_exit".into());
                 }
                 (scope.as_str_name().into(), Box::new(move |s| s.status.route_scope = scope.into()))
@@ -238,7 +241,7 @@ impl State {
                 if !r.link.starts_with("thinkpol://join/") {
                     return Some("bad_link".into());
                 }
-                let said = format!("{} {} {} {} {}", r.link, r.name, r.overlay, r.tunnel, r.kill_switch);
+                let said = format!("{} {} {} {} {}", r.link, r.name, r.lan, r.tunnel, r.kill_switch);
                 (said, Box::new(|s| s.joining(JoinState::Waiting)))
             }
             "StopJoin" => {
@@ -262,7 +265,7 @@ impl State {
     fn set_transports(&mut self, node_id: &str, choice: api::TransportChoice) {
         let is_off = |r: &api::Relay| r.choice.as_ref().is_some_and(|c| c.off);
         if choice.off && self.status.relays.iter().all(|r| r.node_id == node_id || is_off(r)) {
-            self.status.tunnel = Tunnel::Stopped.into();
+            self.status.connection = ConnectionState::Stopped.into();
             return;
         }
         for relay in self.status.relays.iter_mut().filter(|r| r.node_id == node_id) {
@@ -272,8 +275,8 @@ impl State {
 
     /// The joining gets to this state, and the machine into the space with it.
     pub fn joining(&mut self, state: JoinState) {
-        let (code, until) = scenes::join_code_and_end();
-        self.join = Some(JoinProgress { state: state.into(), code, until });
+        let (join_code, until) = scenes::join_code_and_end();
+        self.join = Some(JoinProgress { state: state.into(), join_code, until });
         let going = matches!(state, JoinState::Connecting | JoinState::Waiting | JoinState::Approved);
         match state {
             JoinState::Joined => self.status = scenes::connected(),

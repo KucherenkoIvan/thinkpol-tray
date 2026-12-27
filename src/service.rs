@@ -36,7 +36,7 @@ pub enum Action {
     Connect,
     Disconnect,
     KillSwitch(bool),
-    AllowLan(bool),
+    AllowLocalNetwork(bool),
     ConnectOnBoot(bool),
     SplitTunnel(&'static str),
     RouteScope(RouteScope),
@@ -107,7 +107,7 @@ pub async fn act(socket: &Path, action: Action) -> Result<Status, Failure> {
         Action::Connect => call!("Connect", api::ConnectRequest {}),
         Action::Disconnect => call!("Disconnect", api::DisconnectRequest {}),
         Action::KillSwitch(on) => call!("SetKillSwitch", api::SetKillSwitchRequest { on }),
-        Action::AllowLan(on) => call!("SetAllowLAN", api::SetAllowLanRequest { on }),
+        Action::AllowLocalNetwork(on) => call!("SetAllowLocalNetwork", api::SetAllowLocalNetworkRequest { on }),
         Action::ConnectOnBoot(on) => call!("SetConnectOnBoot", api::SetConnectOnBootRequest { on }),
         Action::SplitTunnel(name) => {
             call!("SetSplitTunnel", api::SetSplitTunnelRequest { split_tunnel: name.into() })
