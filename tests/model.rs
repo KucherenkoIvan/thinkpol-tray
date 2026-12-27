@@ -261,6 +261,11 @@ fn a_pick_for_the_only_server_is_connecting_before_it_is_no_answer() {
     assert_eq!(model.look().says, "Connecting…");
     model.heard(Ok(status.clone()), at(12));
     assert_eq!(model.look().says, "No server answers");
+
+    // Nothing is on its way up after an Off.
+    let id = model.begin(Action::Transports { node_id: "a2".into(), choice: off() });
+    model.done(id, Ok(status.clone()), at(13));
+    assert_eq!(model.look().says, "No server answers");
 }
 
 #[test]
