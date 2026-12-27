@@ -26,4 +26,4 @@ A debug build also draws itself, light and dark, into PNG files: `--shot PATH wi
 
 - `src/service.rs`, `src/model.rs`, `src/menu.rs`: the calls, what the app shows for what the service answers, and the menu's contents. Nothing in them is the Mac's.
 - `src/mac/`: AppKit, through [objc2](https://github.com/madsmtm/objc2).
-- `proto/localapi.proto` is thinkpol-vpn's `proto/thinkpol/localapi/v1/localapi.proto` as of its commit e3795c13.
+- `proto/localapi.proto` is thinkpol-vpn's `proto/thinkpol/localapi/v1/localapi.proto` as of its commit 8dd6b44d.

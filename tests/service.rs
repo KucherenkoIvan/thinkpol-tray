@@ -9,7 +9,7 @@ use thinkpol_tray::service;
 
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
-use service::api::{self, AddressAction, AddressRule, ConnectionState, JoinState, RouteScope, Status, TransportChoice};
+use service::api::{self, AddressAction, AddressRule, ConnectionState, JoinState, Mode, Status, TransportChoice};
 use service::{Action, Failure, act, join, quit, start, stop_join, watch, watch_join};
 use standin::scenes::scene;
 use standin::{StandIn, start_socket};
@@ -81,16 +81,16 @@ fn every_action_reaches_the_service_and_is_answered_with_its_status() {
             Action::AllowLocalNetwork(true),
             Action::ConnectOnBoot(false),
             Action::SplitTunnel("domestic-direct"),
-            Action::RouteScope(RouteScope::Lan),
+            Action::Mode(Mode::Lan),
             Action::Exit("relay-2".into()),
             Action::Transports { node_id: "a1".into(), choice: order.clone() },
             Action::AddressRules(vec![AddressRule { prefix: "192.0.2.1".into(), action: AddressAction::Block.into() }]),
         ] {
             status = act(&folder.socket(), action).await.unwrap();
         }
-        assert_eq!((status.connection(), status.route_scope()), (ConnectionState::Running, RouteScope::Lan));
+        assert_eq!((status.connection(), status.mode()), (ConnectionState::Running, Mode::Lan));
         assert_eq!((status.split_tunnel.as_str(), status.exit.as_str()), ("domestic-direct", "relay-2"));
-        assert_eq!(status.relays[0].choice, Some(order));
+        assert_eq!(status.entry_nodes[0].choice, Some(order));
         let status = act(&folder.socket(), Action::Disconnect).await.unwrap();
         assert_eq!(status.connection(), ConnectionState::Stopped);
         assert_eq!(
@@ -101,7 +101,7 @@ fn every_action_reaches_the_service_and_is_answered_with_its_status() {
                 "SetAllowLocalNetwork true",
                 "SetConnectOnBoot false",
                 "SetSplitTunnel domestic-direct",
-                "SetRouteScope ROUTE_SCOPE_LAN",
+                "SetMode MODE_LAN",
                 "SetExit relay-2",
                 "SetTransports a1 udp reality",
                 "SetAddressRules 192.0.2.1 ADDRESS_ACTION_BLOCK",
@@ -205,8 +205,8 @@ fn quitting_is_answered_before_the_service_ends() {
         let folder = Folder::new("quit");
         let service = stand_in("connected");
         let serving = service.serve(&folder.socket());
-        service.change(|s| s.refuse = Some("server_mode".into()));
-        assert_eq!(quit(&folder.socket()).await, Err(Failure::Refused("server_mode".into())));
+        service.change(|s| s.refuse = Some("closed_off".into()));
+        assert_eq!(quit(&folder.socket()).await, Err(Failure::Refused("closed_off".into())));
         service.change(|s| s.refuse = None);
         assert_eq!(quit(&folder.socket()).await, Ok(()));
         serving.await.unwrap();

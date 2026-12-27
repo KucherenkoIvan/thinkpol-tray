@@ -4,7 +4,7 @@
 use std::time::{Duration, SystemTime};
 
 use crate::service::api::{
-    self, AddressRule, ConnectionState, HealthLevel, JoinProgress, JoinRequest, JoinState, Mode, RouteScope, Status,
+    self, AddressRule, ConnectionState, HealthLevel, JoinProgress, JoinRequest, JoinState, Mode, Status,
     TransportChoice,
 };
 use crate::service::{Action, Failure};
@@ -92,7 +92,7 @@ pub struct Controls {
     pub exit: String,
     pub split_tunnel: String,
     pub rules: Vec<AddressRule>,
-    pub relays: Vec<Relay>,
+    pub entry_nodes: Vec<EntryNode>,
     pub devices: Vec<Device>,
     pub kill_switch: bool,
     pub allow_local_network: bool,
@@ -100,16 +100,16 @@ pub struct Controls {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct Relay {
+pub struct EntryNode {
     pub node_id: String,
     pub name: String,
-    pub transports: Vec<api::RelayTransport>,
+    pub transports: Vec<api::EntryNodeTransport>,
     /// Neither off nor with an order: the space's order.
     pub choice: TransportChoice,
     pub link: Link,
 }
 
-impl Relay {
+impl EntryNode {
     /// What the button says.
     pub fn choice_says(&self) -> String {
         match &self.choice {
@@ -455,7 +455,7 @@ impl Model {
     /// Whether there is a service that Quit ends.
     pub fn can_quit_service(&self) -> bool {
         // One that doesn't answer is there, and Quit says so.
-        self.status().is_some_and(|s| s.mode() == Mode::Device)
+        self.status().is_some_and(|s| s.isolation.is_empty() && s.mode() != Mode::Unspecified)
             || matches!(self.service, Service::Failed(Failure::NotAnswering))
     }
 
@@ -482,11 +482,13 @@ impl Model {
                 Look { page: Page::NotAllowed, ..nothing(Eye::Shut, failure_text(&Failure::NotInGroup)) }
             }
             Service::Failed(failure) => nothing(Eye::Shut, failure_text(failure)),
-            Service::Answers(status) if status.mode() == Mode::Server => {
+            Service::Answers(status) if !status.isolation.is_empty() => {
                 let serves = status.connection() == ConnectionState::Serving && !is_down(status);
                 nothing(if serves { Eye::Open } else { Eye::Shut }, "Server".into())
             }
-            Service::Answers(status) if status.mode() != Mode::Device => nothing(Eye::Shut, "Unknown state".into()),
+            Service::Answers(status) if status.mode() == Mode::Unspecified => {
+                nothing(Eye::Shut, "Unknown state".into())
+            }
             Service::Answers(status) if !in_space(status) => self.outside(status),
             Service::Answers(status) => self.inside(status),
         }
@@ -578,10 +580,10 @@ impl Model {
             exit: status.exit.clone(),
             split_tunnel: status.split_tunnel.clone(),
             rules: status.address_rules.clone(),
-            relays: status
-                .relays
+            entry_nodes: status
+                .entry_nodes
                 .iter()
-                .map(|r| relay(status, r, shows_links, self.tries_a_pick(&r.node_id)))
+                .map(|r| entry_node(status, r, shows_links, self.tries_a_pick(&r.node_id)))
                 .collect(),
             devices: if shows_links { devices(status) } else { vec![] },
             kill_switch: kill_switch.on,
@@ -597,11 +599,11 @@ impl Model {
                 Action::AllowLocalNetwork(on) => controls.allow_local_network = *on,
                 Action::ConnectOnBoot(on) => controls.connect_on_boot = *on,
                 Action::SplitTunnel(name) => controls.split_tunnel = (*name).into(),
-                Action::RouteScope(scope) => controls.lan = *scope == RouteScope::Lan,
+                Action::Mode(scope) => controls.lan = *scope == Mode::Lan,
                 Action::Exit(exit) => controls.exit = exit.clone(),
                 Action::Transports { node_id, choice } => {
-                    for relay in controls.relays.iter_mut().filter(|r| r.node_id == *node_id) {
-                        relay.choice = choice.clone();
+                    for entry_node in controls.entry_nodes.iter_mut().filter(|r| r.node_id == *node_id) {
+                        entry_node.choice = choice.clone();
                     }
                 }
                 Action::AddressRules(rules) => controls.rules = rules.clone(),
@@ -617,19 +619,19 @@ impl Model {
     }
 }
 
-fn relay(status: &Status, relay: &api::Relay, shows_link: bool, tries_a_pick: bool) -> Relay {
+fn entry_node(status: &Status, entry_node: &api::EntryNode, shows_link: bool, tries_a_pick: bool) -> EntryNode {
     let neighbors = status.data_plane.iter().flat_map(|d| &d.neighbors);
-    let choice = relay.choice.clone().unwrap_or_default();
-    let link = match neighbors.into_iter().find(|n| n.node_id == relay.node_id) {
+    let choice = entry_node.choice.clone().unwrap_or_default();
+    let link = match neighbors.into_iter().find(|n| n.node_id == entry_node.node_id) {
         _ if !shows_link || choice.off => Link::Off,
         Some(neighbor) if neighbor.up => Link::Up(link_says(neighbor)),
         _ if tries_a_pick => Link::Off,
         _ => Link::Down,
     };
-    Relay {
-        node_id: relay.node_id.clone(),
-        name: relay.name.clone(),
-        transports: relay.transports.clone(),
+    EntryNode {
+        node_id: entry_node.node_id.clone(),
+        name: entry_node.name.clone(),
+        transports: entry_node.transports.clone(),
         choice,
         link,
     }
@@ -637,7 +639,8 @@ fn relay(status: &Status, relay: &api::Relay, shows_link: bool, tries_a_pick: bo
 
 fn devices(status: &Status) -> Vec<Device> {
     let Some(data_plane) = &status.data_plane else { return vec![] };
-    let open = data_plane.neighbors.iter().filter(|n| n.up && status.relays.iter().all(|r| r.node_id != n.node_id));
+    let open =
+        data_plane.neighbors.iter().filter(|n| n.up && status.entry_nodes.iter().all(|r| r.node_id != n.node_id));
     open.map(|neighbor| {
         let peer = data_plane.peers.iter().find(|p| p.node_id == neighbor.node_id);
         let name = peer.map(|p| &p.name).filter(|name| !name.is_empty()).unwrap_or(&neighbor.node_id);
@@ -673,11 +676,14 @@ fn is_down(status: &Status) -> bool {
 }
 
 fn in_space(status: &Status) -> bool {
-    status.mode() == Mode::Device && !has_problem(status, "no_space") && !has_problem(status, "joining")
+    status.isolation.is_empty()
+        && status.mode() != Mode::Unspecified
+        && !has_problem(status, "no_space")
+        && !has_problem(status, "joining")
 }
 
 fn is_lan(status: &Status) -> bool {
-    status.route_scope() == RouteScope::Lan
+    status.mode() == Mode::Lan
 }
 
 fn kill_switch(status: &Status) -> api::KillSwitch {
@@ -691,7 +697,8 @@ fn exposed(status: &Status) -> bool {
 }
 
 fn no_server(status: &Status) -> bool {
-    has_problem(status, "no_link_up") || status.reach.as_ref().is_some_and(|r| r.relays > 0 && r.relays_up == 0)
+    has_problem(status, "no_link_up")
+        || status.reach.as_ref().is_some_and(|r| r.entry_nodes > 0 && r.entry_nodes_up == 0)
 }
 
 /// The problems worth a line: those the rest of the look doesn't show.
@@ -751,7 +758,7 @@ fn saying(code: &str) -> String {
         "kill_switch_not_enforced" => "Kill switch not in place",
         "kill_switch_unsupported" => "Kill switch not possible here",
         "membership_unknown" | "membership_check_failed" => "Group not checked",
-        "mode_mismatch" => "The space has this Mac as a server",
+        "isolation_mismatch" => "The space has this Mac as a server",
         "no_exit" => "No exit offered",
         "no_space" => "In no space",
         "not_running" => "Not running",
