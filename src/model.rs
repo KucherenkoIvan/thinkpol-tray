@@ -276,7 +276,7 @@ impl Model {
     pub fn done(&mut self, id: u32, result: Result<Status, Failure>, now: SystemTime) {
         for (pending, action) in self.pending.iter_mut().filter(|(pending, _)| *pending == Some(id)) {
             *pending = None;
-            if let Action::Transport { node_id, .. } = action {
+            if let (Action::Transport { node_id, .. }, Ok(_)) = (action, &result) {
                 self.picks.push((node_id.clone(), now));
             }
         }

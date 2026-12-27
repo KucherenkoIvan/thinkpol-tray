@@ -228,6 +228,12 @@ fn a_picked_transport_that_doesnt_answer_is_said_to_once_it_had_its_time() {
     model.heard(Ok(status.clone()), at(12));
     assert_eq!(line(&model), up("udp, 14 ms · reality: no answer"));
 
+    // A pick that was refused is not tried.
+    let id = model.begin(pick("reality"));
+    model.done(id, Err(Failure::Refused("unknown_transport".into())), at(13));
+    model.heard(Ok(status.clone()), at(13));
+    assert_eq!(line(&model), up("udp, 14 ms · reality: no answer"));
+
     // Picked once more, it is tried once more.
     let id = model.begin(pick("reality"));
     assert_eq!(line(&model), up("udp, 14 ms"));
