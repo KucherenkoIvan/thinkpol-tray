@@ -654,8 +654,7 @@ fn controls(look: &Look) -> Option<&Controls> {
     }
 }
 
-/// Whether it would change what is shown: WinUI tells of its controls' changes
-/// that came from here as it does of the member's.
+/// Whether it would change what is shown: what is picked already can be picked again.
 fn changes(look: &Look, action: &Action) -> bool {
     let Some(controls) = controls(look) else {
         return matches!((look.kill_switch, action), (Some(on), Action::KillSwitch(to)) if on != *to);

@@ -67,6 +67,8 @@ pub fn open(name: &str, reader: Reader) {
         // At the top level, or it would not hear of a new taskbar.
         let window =
             CreateWindowExW(0, name.as_ptr(), null(), WS_POPUP, 0, 0, 0, 0, null_mut(), null_mut(), program, null());
+        // Started as an administrator, it would hear nothing of the member's links.
+        ChangeWindowMessageFilterEx(window, WM_COPYDATA, MSGFLT_ALLOW, null_mut());
         MAILBOX.store(window, Ordering::Release);
     }
 }

@@ -3,10 +3,11 @@
 //! user of the PC gets in the same way.
 //!
 //! The app starts from a folder where it was unpacked, and others may be able to
-//! write there. So the program that Windows asks about is the one this app came
-//! with, held open from the check of its hash to its end: nobody can change it,
-//! nor rename the folders over it. It has the hashes of all else on its command
-//! line, and checks what it copies.
+//! write there. What they put there before the app was opened runs as the member
+//! at once, and no check of its own helps against that. From then on the program
+//! that Windows asks about is the one this app came with, held open from the check
+//! of its hash on: nobody can change it, nor rename the folders over it. It has
+//! the hashes of all files on its command line, and installs only what it checked.
 
 use std::fs::File;
 use std::io::Read;

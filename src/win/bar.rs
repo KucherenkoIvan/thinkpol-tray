@@ -23,6 +23,8 @@ const MOVES: usize = 1;
 /// The icon was picked with the keyboard.
 const NIN_KEYSELECT: u32 = NIN_SELECT | 1;
 const FRAME: Duration = Duration::from_millis(40);
+/// All of the icon that is drawn.
+const ALL: NOTIFY_ICON_DATA_FLAGS = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
 
 pub struct Bar {
     /// None before the first look.
@@ -48,7 +50,6 @@ impl Bar {
     }
 
     pub fn show(&self, look: &Look, motion: Option<Motion>) {
-        let is_new = self.shown.borrow().is_none();
         // What moves goes on over a change that is only in the words.
         let goes_on = motion.is_none() && self.shown.borrow().as_ref().is_some_and(|s| s.look.eye == look.eye);
         let (motion, since) = match &*self.shown.borrow() {
@@ -56,13 +57,7 @@ impl Bar {
             _ => (motion, Instant::now()),
         };
         self.shown.replace(Some(Shown { look: look.clone(), motion, since }));
-        if is_new { self.add() } else { self.draw(NIF_ICON | NIF_TIP | NIF_SHOWTIP) }
-    }
-
-    fn add(&self) {
-        self.notify(NIM_ADD, 0, |_| {});
-        self.notify(NIM_SETVERSION, 0, |data| data.Anonymous.uVersion = NOTIFYICON_VERSION_4);
-        self.draw(NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP);
+        self.draw(ALL);
     }
 
     /// Draws the eye as it is now, and again in a moment while it moves.
@@ -79,10 +74,15 @@ impl Bar {
         let new = icon(look.eye, side(), ink, moment.unwrap_or(Moment::REST));
         let name =
             if look.says.is_empty() { look.title.clone() } else { format!("{}\u{a0}– {}", look.title, look.says) };
-        self.notify(NIM_MODIFY, what, |data| {
+        let fill = |data: &mut NOTIFYICONDATAW| {
             data.hIcon = new;
             put(&mut data.szTip, &shown(&name));
-        });
+        };
+        // It isn't there at first, nor in a new taskbar or one that was too busy for it.
+        if !self.notify(NIM_MODIFY, what, fill) {
+            self.notify(NIM_ADD, ALL, fill);
+            self.notify(NIM_SETVERSION, 0, |data| data.Anonymous.uVersion = NOTIFYICON_VERSION_4);
+        }
         let old = self.icon.replace(new);
         unsafe {
             DestroyIcon(old);
@@ -104,7 +104,7 @@ impl Bar {
         self.notify(NIM_DELETE, 0, |_| {});
     }
 
-    fn notify(&self, what: NOTIFY_ICON_MESSAGE, flags: u32, fill: impl FnOnce(&mut NOTIFYICONDATAW)) {
+    fn notify(&self, what: NOTIFY_ICON_MESSAGE, flags: u32, fill: impl FnOnce(&mut NOTIFYICONDATAW)) -> bool {
         let mut data: NOTIFYICONDATAW = unsafe { std::mem::zeroed() };
         data.cbSize = size_of::<NOTIFYICONDATAW>() as u32;
         data.hWnd = mailbox::window();
@@ -112,7 +112,7 @@ impl Bar {
         data.uFlags = flags;
         data.uCallbackMessage = ICON;
         fill(&mut data);
-        unsafe { Shell_NotifyIconW(what, &data) };
+        unsafe { Shell_NotifyIconW(what, &data) != 0 }
     }
 
     /// True for a message that is the icon's.
@@ -131,7 +131,7 @@ impl Bar {
                 self.draw(NIF_ICON);
                 return false;
             }
-            _ if message == self.new_taskbar => self.add(),
+            _ if message == self.new_taskbar => self.draw(ALL),
             _ => return false,
         }
         true
