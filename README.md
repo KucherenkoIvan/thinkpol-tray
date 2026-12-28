@@ -20,7 +20,7 @@ The stand-in serves the same calls and changes nothing on the machine:
 
 Without a right scene it lists them; a line on its input changes to another. Give the app both sockets, or it uses the real service. Not run from its bundle, the app prints its notifications.
 
-A debug build also draws itself, light and dark, into PNG files: `--shot PATH window` (or `addresses`, `quit`, a join link).
+A debug build also draws itself, light and dark, into PNG files: `--shot PATH window` (or `addresses`, `quit`, a join link, an entry node's name for its picker).
 
 ## The code
 

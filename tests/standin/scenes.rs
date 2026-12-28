@@ -76,7 +76,7 @@ pub fn scene(name: &str) -> Option<State> {
             status.reach.get_or_insert_default().entry_nodes_up = 1;
         }
         "transports picked" => {
-            let order = ["udp", "reality"].map(String::from).into();
+            let order = ["udp", "quic", "reality"].map(String::from).into();
             status.entry_nodes[0].choice = Some(TransportChoice { order, ..Default::default() });
             status.entry_nodes[1].choice = Some(TransportChoice { off: true, ..Default::default() });
             let neighbors = &mut status.data_plane.get_or_insert_default().neighbors;
@@ -148,7 +148,7 @@ pub fn connected() -> Status {
         exit: "relay-home".into(),
         address_rules: vec![AddressRule { prefix: "203.0.113.0/24".into(), action: AddressAction::Direct.into() }],
         entry_nodes: vec![
-            entry_node("a1", "relay-home", &[("reality", false), ("udp", false)]),
+            entry_node("a1", "relay-home", &[("reality", false), ("udp", false), ("quic", false)]),
             entry_node("b2", "relay-2", &[("reality", false), ("udp", true)]),
         ],
         reach: Some(Reach { entry_nodes: 2, entry_nodes_up: 2, ..Default::default() }),
