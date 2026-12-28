@@ -4,8 +4,8 @@
 use std::time::{Duration, SystemTime};
 
 use crate::service::api::{
-    self, AddressRule, ConnectionState, HealthLevel, JoinProgress, JoinRequest, JoinState, Mode, Status,
-    TransportChoice,
+    self, AddressRule, ConnectionState, HealthLevel, JoinProgress, JoinRequest, JoinState, Mode, Neighbor,
+    NeighborState, Status, TransportChoice,
 };
 use crate::service::{ACTION_TIMEOUT, Action, Failure};
 
@@ -857,12 +857,13 @@ impl Model {
 fn entry_node(status: &Status, entry_node: &api::EntryNode, shows_link: bool) -> EntryNode {
     let neighbors = status.data_plane.iter().flat_map(|d| &d.neighbors);
     let choice = entry_node.choice.clone().unwrap_or_default();
-    let link = match neighbors.into_iter().find(|n| n.node_id == entry_node.node_id) {
+    let neighbor = neighbors.into_iter().find(|n| n.node_id == entry_node.node_id);
+    let link = match neighbor.map(|n| (n.state(), n)) {
         _ if !shows_link || choice.off => Link::Off,
-        Some(neighbor) if neighbor.up => Link::Up(link_says(neighbor)),
-        Some(neighbor) if neighbor.dialing => Link::Untold("connecting…"),
-        Some(neighbor) if neighbor.never_used => Link::Untold("not used yet"),
-        Some(neighbor) if neighbor.suspended => Link::Up("at rest".into()),
+        Some((NeighborState::Up, neighbor)) => Link::Up(link_says(neighbor)),
+        Some((NeighborState::Connecting, _)) => Link::Untold("connecting…"),
+        Some((NeighborState::NeverUsed, _)) => Link::Untold("not used yet"),
+        Some((NeighborState::Suspended, _)) => Link::Up("at rest".into()),
         _ => Link::Down,
     };
     EntryNode {
@@ -876,8 +877,8 @@ fn entry_node(status: &Status, entry_node: &api::EntryNode, shows_link: bool) ->
 
 fn devices(status: &Status) -> Vec<Device> {
     let Some(data_plane) = &status.data_plane else { return vec![] };
-    let open =
-        data_plane.neighbors.iter().filter(|n| n.up && status.entry_nodes.iter().all(|r| r.node_id != n.node_id));
+    let is_entry_node = |n: &Neighbor| status.entry_nodes.iter().any(|r| r.node_id == n.node_id);
+    let open = data_plane.neighbors.iter().filter(|n| n.state() == NeighborState::Up && !is_entry_node(n));
     open.map(|neighbor| {
         let peer = data_plane.peers.iter().find(|p| p.node_id == neighbor.node_id);
         let name = peer.map(|p| &p.name).filter(|name| !name.is_empty()).unwrap_or(&neighbor.node_id);

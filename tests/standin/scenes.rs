@@ -5,7 +5,7 @@ use std::time::{Duration, SystemTime};
 use super::State;
 use crate::service::api::{
     AddressAction, AddressRule, ConnectionState, DataPlane, EntryNode, EntryNodeTransport, Exit, Health, HealthLevel,
-    JoinState, KillSwitch, Link, Mode, Neighbor, Peer, Reach, Status, TransportChoice,
+    JoinState, KillSwitch, Link, Mode, Neighbor, NeighborState, Peer, Reach, Status, TransportChoice,
 };
 
 /// Also: "stopped" and "not starting", which only a start socket plays, and
@@ -78,7 +78,7 @@ pub fn scene(name: &str) -> Option<State> {
         "transport silent" => {
             status.entry_nodes[0].choice =
                 Some(TransportChoice { order: vec!["reality".into()], ..Default::default() });
-            status.data_plane.get_or_insert_default().neighbors[0].up = false;
+            status.data_plane.get_or_insert_default().neighbors[0].state = NeighborState::Down.into();
             status.reach.get_or_insert_default().entry_nodes_up = 1;
         }
         "transports picked" => {
@@ -112,21 +112,20 @@ pub fn scene(name: &str) -> Option<State> {
         }
         "at rest" => {
             for neighbor in &mut status.data_plane.get_or_insert_default().neighbors {
-                (neighbor.up, neighbor.suspended) = (false, true);
+                neighbor.state = NeighborState::Suspended.into();
             }
         }
         // One in each state but up.
         "links" => {
             let node = |name: &str| EntryNode { node_id: name.into(), name: name.into(), ..Default::default() };
             let mut neighbors = vec![];
-            for (name, suspended, dialing, never_used) in [
-                ("at rest", true, false, false),
-                ("dialed again", true, true, false),
-                ("dialed first", false, true, false),
-                ("never used", false, false, true),
-                ("no answer", false, false, false),
+            for (name, state) in [
+                ("one that rests", NeighborState::Suspended),
+                ("one being dialed", NeighborState::Connecting),
+                ("one never used", NeighborState::NeverUsed),
+                ("one that failed", NeighborState::Down),
             ] {
-                neighbors.push(Neighbor { node_id: name.into(), suspended, dialing, never_used, ..Default::default() });
+                neighbors.push(Neighbor { node_id: name.into(), state: state.into(), ..Default::default() });
             }
             status.entry_nodes = neighbors.iter().map(|n| node(&n.node_id)).collect();
             status.data_plane.get_or_insert_default().neighbors = neighbors;
@@ -218,7 +217,7 @@ pub fn connected() -> Status {
 fn neighbor(id: &str, transport: &str, ms: u64) -> Neighbor {
     Neighbor {
         node_id: id.into(),
-        up: true,
+        state: NeighborState::Up.into(),
         rtt: Duration::from_millis(ms).try_into().ok(),
         links: vec![Link { transport: transport.into(), active: true, up: true, ..Default::default() }],
         ..Default::default()
@@ -237,7 +236,7 @@ pub fn silent(status: &mut Status) {
     down(status, "no_link_up");
     status.reach.get_or_insert_default().entry_nodes_up = 0;
     for neighbor in &mut status.data_plane.get_or_insert_default().neighbors {
-        neighbor.up = false;
+        neighbor.state = NeighborState::Down.into();
     }
 }
 

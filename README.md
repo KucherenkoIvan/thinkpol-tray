@@ -35,4 +35,4 @@ A debug build also draws itself, light and dark, into PNG files: `--shot PATH wi
 - `src/mac/`: AppKit, through [objc2](https://github.com/madsmtm/objc2).
 - `src/win/`: the icon and its menu, which run all day, and the window, a second run of the program that ends when it is closed. WinUI, through [windows-reactor](https://crates.io/crates/windows-reactor), is only in the window's. `install.rs` is the step that asks for an administrator.
 - `windows/pack.py` makes the folder.
-- `proto/localapi.proto` is thinkpol-vpn's `proto/thinkpol/localapi/v1/localapi.proto` as of its commit 33ea72c6.
+- `proto/localapi.proto` is thinkpol-vpn's `proto/thinkpol/localapi/v1/localapi.proto` as of its commit b8ac36ed.

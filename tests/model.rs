@@ -9,7 +9,7 @@ use menu::{Command, Item, items};
 use model::{
     Answer, Ask, Controls, Eye, Going, Link, Look, Model, Motion, Notice, Page, Tint, clean, machine_name, motion,
 };
-use service::api::{self, ConnectionState, HealthLevel, JoinState, Mode, Status, TransportChoice};
+use service::api::{self, ConnectionState, HealthLevel, JoinState, Mode, NeighborState, Status, TransportChoice};
 use service::{Action, Failure};
 use standin::scenes::{SCENES, connected, id, no_space, scene, silent};
 
@@ -247,7 +247,7 @@ fn links_show_how_they_do_only_while_connected() {
     let links =
         |status: &Status| controls(&look(status)).entry_nodes.iter().map(|r| r.link.clone()).collect::<Vec<_>>();
     let mut status = connected();
-    status.data_plane.as_mut().unwrap().neighbors[1].up = false;
+    status.data_plane.as_mut().unwrap().neighbors[1].state = NeighborState::Down.into();
     assert_eq!(links(&status), [Link::Up("reality, 14 ms".into()), Link::Down]);
     status.data_plane.as_mut().unwrap().neighbors[0].rtt = None;
     status.data_plane.as_mut().unwrap().neighbors.pop();
@@ -258,7 +258,7 @@ fn links_show_how_they_do_only_while_connected() {
     let resting = Link::Up("at rest".into());
     assert_eq!(links(&scene("at rest").unwrap().status), [resting.clone(), resting.clone()]);
     let connecting = Link::Untold("connecting…");
-    let each = [resting, connecting.clone(), connecting, Link::Untold("not used yet"), Link::Down];
+    let each = [resting, connecting, Link::Untold("not used yet"), Link::Down];
     assert_eq!(links(&scene("links").unwrap().status), each);
 }
 
@@ -279,7 +279,7 @@ fn a_device_shows_only_while_there_is_an_open_link_to_it() {
     status.data_plane.as_mut().unwrap().peers.clear();
     assert_eq!(devices(&status), row("c3"));
 
-    status.data_plane.as_mut().unwrap().neighbors[2].up = false;
+    status.data_plane.as_mut().unwrap().neighbors[2].state = NeighborState::Down.into();
     assert_eq!(devices(&status), []);
 }
 
