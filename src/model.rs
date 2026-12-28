@@ -332,7 +332,7 @@ impl Model {
     }
 
     pub fn quit_failed(&mut self, failure: &Failure) {
-        let code = if let Failure::Refused(code) = failure { code.split(':').next() } else { None };
+        let code = if let Failure::Refused(code, _) = failure { Some(code.as_str()) } else { None };
         let why = match code {
             // As a problem this code says the opposite.
             Some("kill_switch_not_enforced") => "the kill switch is still on".into(),
@@ -358,7 +358,7 @@ impl Model {
 
     fn refuse_link_in_a_space(&mut self) {
         if self.status().is_some_and(in_space) && self.link.take().is_some() {
-            self.failure = Some(saying("already_in_space"));
+            self.failure = Some(words("already_in_space", ""));
         }
     }
 
@@ -704,7 +704,7 @@ fn no_server(status: &Status) -> bool {
 /// The problems worth a line: those the rest of the look doesn't show.
 fn problems(status: &Status) -> Vec<String> {
     let kill_switch = kill_switch(status);
-    let kill_switch_problem = saying(&format!("kill_switch_not_enforced:{}", kill_switch.error));
+    let kill_switch_problem = words("kill_switch_not_enforced", &kill_switch.error);
     let mut lines = vec![];
     // The service doesn't call it a problem before it has tried.
     if exposed(status) && kill_switch.on {
@@ -733,13 +733,20 @@ fn failure_text(failure: &Failure) -> String {
         Failure::NotStarting(why) => format!("Not starting: {why}"),
         Failure::NotInGroup => "Not in the thinkpol group".into(),
         Failure::NotAnswering => "Not answering".into(),
-        Failure::Refused(code) => saying(code),
+        Failure::Refused(code, details) => {
+            words(code, &details.values().map(String::as_str).collect::<Vec<_>>().join(", "))
+        }
     }
 }
 
+/// A problem of the status, which has its detail after a colon.
+fn saying(problem: &str) -> String {
+    let (name, detail) = problem.split_once(':').unwrap_or((problem, ""));
+    words(name, detail)
+}
+
 /// A code of the service's in a few words, with its detail if it has one.
-fn saying(code: &str) -> String {
-    let (name, detail) = code.split_once(':').unwrap_or((code, ""));
+fn words(name: &str, detail: &str) -> String {
     let text = match name {
         "already_in_space" => "Already in a space",
         "apply_failed" => "Settings not applied",

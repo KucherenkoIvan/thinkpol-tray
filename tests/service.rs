@@ -116,10 +116,10 @@ fn a_refusal_says_why() {
     run(async {
         let folder = Folder::new("refusal");
         let service = stand_in("disconnected");
-        service.change(|s| s.refuse = Some("start_failed:tun".into()));
+        service.change(|s| s.refuse = Some("start_failed step=tun".into()));
         service.serve(&folder.socket());
         let failure = act(&folder.socket(), Action::Connect).await.unwrap_err();
-        assert_eq!(failure, Failure::Refused("start_failed:tun".into()));
+        assert_eq!(failure, Failure::Refused("start_failed".into(), [("step".into(), "tun".into())].into()));
     });
 }
 
@@ -206,7 +206,7 @@ fn quitting_is_answered_before_the_service_ends() {
         let service = stand_in("connected");
         let serving = service.serve(&folder.socket());
         service.change(|s| s.refuse = Some("closed_off".into()));
-        assert_eq!(quit(&folder.socket()).await, Err(Failure::Refused("closed_off".into())));
+        assert_eq!(quit(&folder.socket()).await, Err(Failure::refused("closed_off")));
         service.change(|s| s.refuse = None);
         assert_eq!(quit(&folder.socket()).await, Ok(()));
         serving.await.unwrap();
@@ -228,7 +228,7 @@ fn a_joining_is_followed_to_its_end() {
             tunnel: true,
             kill_switch: true,
         };
-        assert_eq!(join(&socket, request("x")).await, Err(Failure::Refused("bad_link".into())));
+        assert_eq!(join(&socket, request("x")).await, Err(Failure::refused("bad_link")));
         let progress = join(&socket, request("thinkpol://join/x")).await.unwrap();
         assert_eq!((progress.state(), progress.join_code.as_str()), (JoinState::Waiting, "417 702"));
 

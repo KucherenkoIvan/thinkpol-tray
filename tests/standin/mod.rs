@@ -16,6 +16,7 @@ use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
 use crate::service::api::{self, ConnectionState, JoinProgress, JoinState, Mode, Status};
+use crate::service::{ErrorInfo, RpcStatus};
 
 type Change = Box<dyn FnOnce(&mut State)>;
 
@@ -32,7 +33,7 @@ pub struct State {
     pub join: Option<JoinProgress>,
     /// The calls taken, in order.
     pub calls: Vec<String>,
-    /// Refuse every action with this code.
+    /// Refuse every action with this code; after a space comes a detail, `name=value`.
     pub refuse: Option<String>,
     /// Refuse every call, as for a caller outside the group.
     pub closed: bool,
@@ -94,13 +95,20 @@ impl StandIn {
         }
         let message = frame.split_off(5);
 
-        let refusal = self
-            .change(|state| if state.closed { Some("permission_denied".into()) } else { state.act(&method, &message) });
-        if let Some(code) = refusal {
+        let refusal = self.change(|state| {
+            if state.closed { Some("permission_denied socket=api.sock".into()) } else { state.act(&method, &message) }
+        });
+        if let Some(refusal) = refusal {
+            let (code, detail) = refusal.split_once(' ').unwrap_or((&refusal, ""));
+            let metadata = detail.split_once('=').map(|(name, value)| (name.into(), value.into()));
+            let info = ErrorInfo { metadata: metadata.into_iter().collect() }.encode_to_vec();
+            let status =
+                RpcStatus { details: vec![prost_types::Any { type_url: ErrorInfo::TYPE.into(), value: info }] };
             let head = http::Response::builder()
                 .header("content-type", "application/grpc")
                 .header("grpc-status", if code == "permission_denied" { "7" } else { "9" })
                 .header("grpc-message", code)
+                .header("grpc-status-details-bin", base64(&status.encode_to_vec()))
                 .body(())
                 .unwrap();
             let _ = respond.send_response(head, true);
@@ -141,6 +149,16 @@ impl StandIn {
             http::HeaderValue::from_static("0"),
         )]));
     }
+}
+
+/// Without padding, as the service writes it.
+fn base64(bytes: &[u8]) -> String {
+    const DIGITS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let digits = |three: &[u8]| {
+        let bits = three.iter().fold(0, |bits, &b| bits << 8 | u32::from(b)) << (8 * (3 - three.len()));
+        (0..=three.len()).map(move |i| DIGITS[(bits >> (18 - 6 * i) & 63) as usize] as char).collect::<String>()
+    };
+    bytes.chunks(3).map(digits).collect()
 }
 
 /// Plays the system's start socket: says `answer` to whoever connects, and
