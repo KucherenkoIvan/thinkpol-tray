@@ -9,8 +9,8 @@ use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_cl
 use objc2_app_kit::{
     NSAttributedStringNSStringDrawing, NSBezierPath, NSBox, NSBoxType, NSButton, NSButtonType, NSCellImagePosition,
     NSColor, NSControlStateValueOff, NSControlStateValueOn, NSEvent, NSFocusRingType, NSFont, NSImage,
-    NSImageSymbolConfiguration, NSImageSymbolScale, NSLineBreakMode, NSPopover, NSPopoverBehavior, NSTrackingArea,
-    NSTrackingAreaOptions, NSView, NSViewController,
+    NSImageSymbolConfiguration, NSImageSymbolScale, NSLineBreakMode, NSPopover, NSPopoverBehavior, NSTextAlignment,
+    NSTrackingArea, NSTrackingAreaOptions, NSView, NSViewController,
 };
 use objc2_foundation::{NSPoint, NSRect, NSRectEdge, NSSize, ns_string};
 
@@ -27,7 +27,7 @@ define_class!(
     /// Looks like a menu's item. The pointer and the keys move the one focus.
     #[unsafe(super(NSButton))]
     #[thread_kind = MainThreadOnly]
-    // Its place in the order.
+    // Its number in the order.
     #[ivars = Cell<Option<usize>>]
     pub struct Row;
 
@@ -36,18 +36,6 @@ define_class!(
         #[unsafe(method(canBecomeKeyView))]
         fn can_become_key_view(&self) -> bool {
             self.isEnabled()
-        }
-
-        #[unsafe(method(becomeFirstResponder))]
-        fn become_first_responder(&self) -> bool {
-            NSView::setNeedsDisplay(self, true);
-            true
-        }
-
-        #[unsafe(method(resignFirstResponder))]
-        fn resign_first_responder(&self) -> bool {
-            NSView::setNeedsDisplay(self, true);
-            true
         }
 
         #[unsafe(method(mouseEntered:))]
@@ -92,9 +80,9 @@ define_class!(
                 write("✓", 8.0, 0.0);
             }
             write(&self.title().to_string(), Row::NAME, 0.0);
-            if let Some(place) = self.ivars().get() {
+            if let Some(number) = self.ivars().get() {
                 fill(&NSColor::quaternaryLabelColor(), width - 26.0, 4.0, 5.0);
-                write(&place.to_string(), width - 18.0, 11.0);
+                write(&number.to_string(), width - 18.0, 11.0);
             }
         }
     }
@@ -129,11 +117,11 @@ impl Row {
         row
     }
 
-    fn show(&self, ticked: bool, place: Option<usize>) {
+    fn show(&self, ticked: bool, number: Option<usize>) {
         self.setState(if ticked { NSControlStateValueOn } else { NSControlStateValueOff });
-        self.ivars().set(place);
+        self.ivars().set(number);
         let name = self.title();
-        named(self, &place.map_or(name.to_string(), |place| format!("{name}, place {place}")));
+        named(self, &number.map_or(name.to_string(), |number| format!("{name}, number {number}")));
         NSView::setNeedsDisplay(self, true);
     }
 }
@@ -189,12 +177,18 @@ impl Picker {
         let chevron = NSImage::imageWithSystemSymbolName_accessibilityDescription(ns_string!("chevron.down"), None);
         button.setImage(chevron.and_then(|image| image.imageWithSymbolConfiguration(&small)).as_deref());
         button.setImagePosition(NSCellImagePosition::ImageTrailing);
-        button.widthAnchor().constraintLessThanOrEqualToConstant(190.0).setActive(true);
+        button.setAlignment(NSTextAlignment::Left);
+        // The rows would move with a width that follows what is picked.
+        sized(&button, Some(190.0), None);
         Picker { name: name.into(), button, popover, rows }
     }
 
+    /// Closes it when it is open, for a press without a mouse.
     pub fn open(&self) {
-        self.popover.showRelativeToRect_ofView_preferredEdge(self.button.bounds(), &self.button, NSRectEdge::MinY);
+        if self.popover.isShown() {
+            return self.popover.close();
+        }
+        self.popover.showRelativeToRect_ofView_preferredEdge(self.button.bounds(), &self.button, NSRectEdge::MaxY);
         // The keys are the window's under it otherwise.
         if let Some(window) = self.rows[0].window() {
             window.makeKeyWindow();
@@ -209,13 +203,13 @@ impl Picker {
         let TransportChoice { off, order } = &entry_node.choice;
         for (i, row) in self.rows.iter().enumerate() {
             let transport = i.checked_sub(1).and_then(|i| entry_node.transports.get(i));
-            let place = transport.and_then(|t| order.iter().position(|name| *name == t.transport));
+            let number = transport.and_then(|t| order.iter().position(|name| *name == t.transport)).map(|i| i + 1);
             let ticked = match transport {
-                Some(_) => place.is_some(),
+                Some(_) => number.is_some(),
                 None if i == 0 => !off && order.is_empty(),
                 None => *off,
             };
-            row.show(ticked, place.map(|place| place + 1));
+            row.show(ticked, number);
         }
     }
 
