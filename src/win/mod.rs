@@ -91,7 +91,7 @@ fn shown(text: &str) -> Vec<u16> {
 fn app_icon(size: SYSTEM_METRICS_INDEX) -> HICON {
     unsafe {
         let side = GetSystemMetrics(size);
-        LoadImageW(GetModuleHandleW(null()), 1 as *const u16, IMAGE_ICON, side, side, LR_SHARED)
+        LoadImageW(GetModuleHandleW(null()), std::ptr::without_provenance(1), IMAGE_ICON, side, side, LR_SHARED)
     }
 }
 

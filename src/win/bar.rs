@@ -239,6 +239,7 @@ fn icon(eye: Eye, side: usize, ink: u32, moment: Moment) -> HICON {
 /// Has the menu as dark as the apps are now. Windows has no documented calls for
 /// it, only these by their numbers; without them the menu is light.
 fn dark_menus() {
+    type Found = unsafe extern "system" fn() -> isize;
     type SetMode = unsafe extern "system" fn(i32) -> i32;
     type Do = unsafe extern "system" fn();
     const ALLOW_DARK: i32 = 1;
@@ -246,9 +247,9 @@ fn dark_menus() {
         let library = LoadLibraryExW(wide("uxtheme.dll").as_ptr(), null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32);
         let call = |number: usize| if library.is_null() { None } else { GetProcAddress(library, number as *const u8) };
         if let (Some(look_again), Some(set_mode), Some(flush)) = (call(104), call(135), call(136)) {
-            std::mem::transmute::<_, Do>(look_again)();
-            std::mem::transmute::<_, SetMode>(set_mode)(ALLOW_DARK);
-            std::mem::transmute::<_, Do>(flush)();
+            std::mem::transmute::<Found, Do>(look_again)();
+            std::mem::transmute::<Found, SetMode>(set_mode)(ALLOW_DARK);
+            std::mem::transmute::<Found, Do>(flush)();
         }
     }
 }

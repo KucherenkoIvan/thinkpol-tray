@@ -3,6 +3,7 @@
 mod standin;
 
 use std::path::{Path, PathBuf};
+#[cfg(unix)]
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 use thinkpol_tray::service;
@@ -10,9 +11,13 @@ use thinkpol_tray::service;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
 use service::api::{self, AddressAction, AddressRule, ConnectionState, JoinState, Mode, Status, TransportChoice};
-use service::{Action, Failure, act, join, leave, quit, start, stop_join, watch, watch_join};
+#[cfg(unix)]
+use service::start;
+use service::{Action, Failure, act, join, leave, quit, stop_join, watch, watch_join};
+use standin::StandIn;
 use standin::scenes::scene;
-use standin::{StandIn, start_socket};
+#[cfg(unix)]
+use standin::start_socket;
 
 type Heard = Result<Status, Failure>;
 
@@ -31,9 +36,14 @@ impl Folder {
         std::fs::create_dir(&path).unwrap();
         Folder(path)
     }
+    /// On Windows a pipe's path, which is in no folder.
     fn socket(&self) -> PathBuf {
+        if cfg!(windows) {
+            return format!(r"\\.\pipe\{}", self.0.file_name().unwrap().display()).into();
+        }
         self.0.join("api.sock")
     }
+    #[cfg(unix)]
     fn start_socket(&self) -> PathBuf {
         self.0.join("start.sock")
     }
@@ -145,7 +155,6 @@ fn watching_follows_changes_and_a_restart() {
 
 #[test]
 fn not_in_the_group_is_told_from_stopped() {
-    use std::os::unix::fs::PermissionsExt;
     run(async {
         let folder = Folder::new("group");
         stand_in("not in group").serve(&folder.socket());
@@ -153,8 +162,17 @@ fn not_in_the_group_is_told_from_stopped() {
         // The first refusal may be the group's change on its way.
         let mut heard = watching(&folder.socket());
         assert!(tokio::time::timeout(Duration::from_millis(300), heard.recv()).await.is_err());
+    });
+}
 
-        // The folder's own gate, which the service's calls come after.
+/// The folder's own gate, which the service's calls come after.
+#[cfg(unix)]
+#[test]
+fn a_folder_that_is_closed_is_not_in_the_group_either() {
+    use std::os::unix::fs::PermissionsExt;
+    run(async {
+        let folder = Folder::new("closed");
+        stand_in("connected").serve(&folder.socket());
         std::fs::set_permissions(&folder.0, std::fs::Permissions::from_mode(0o000)).unwrap();
         let refused = act(&folder.socket(), Action::Connect).await.unwrap_err();
         let not_started = start(&folder.start_socket(), &folder.socket()).await.unwrap_err();
@@ -163,6 +181,7 @@ fn not_in_the_group_is_told_from_stopped() {
     });
 }
 
+#[cfg(unix)]
 #[test]
 fn the_start_socket_starts_the_service_or_says_why_not() {
     run(async {
@@ -183,6 +202,7 @@ fn the_start_socket_starts_the_service_or_says_why_not() {
     });
 }
 
+#[cfg(unix)]
 #[test]
 fn a_start_lost_while_the_service_was_ending_is_asked_for_again() {
     run(async {
@@ -276,4 +296,28 @@ fn a_joining_is_followed_to_its_end() {
         let calls = service.change(|s| s.calls.clone());
         assert_eq!(calls, ["Join thinkpol://join/x olya-laptop true true true", "StopJoin"]);
     });
+}
+
+/// Whoever makes the pipe first would have the calls otherwise.
+#[cfg(windows)]
+#[test]
+fn a_pipe_that_no_administrator_made_is_not_the_service() {
+    run(async {
+        let folder = Folder::new("another");
+        let _pipe = tokio::net::windows::named_pipe::ServerOptions::new().create(folder.socket()).unwrap();
+        let failure = act(&folder.socket(), Action::Connect).await.unwrap_err();
+        assert_ne!(failure, Failure::Stopped);
+    });
+}
+
+/// A page may open any link, and Windows puts it on the app's command line.
+#[cfg(windows)]
+#[test]
+fn all_after_the_link_option_is_the_link() {
+    use thinkpol_tray::win::link;
+    let link = |line: &str| link(line);
+    assert_eq!(link(r#""C:\a b\app.exe" --link "thinkpol://join/x""#).as_deref(), Some("thinkpol://join/x"));
+    let more = r#"app.exe --link "thinkpol://join/x" --socket \\.\pipe\other""#;
+    assert_eq!(link(more).as_deref(), Some(r#"thinkpol://join/x" --socket \\.\pipe\other"#));
+    assert_eq!(link("app.exe --socket x"), None);
 }

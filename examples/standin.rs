@@ -72,6 +72,7 @@ fn main() {
     std::thread::park();
 }
 
+#[cfg_attr(windows, allow(unused_variables))]
 async fn serve(service: StandIn, socket: PathBuf, name: String, down: bool) {
     let start = Arc::new(tokio::sync::Notify::new());
     #[cfg(unix)]
