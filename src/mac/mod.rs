@@ -163,7 +163,7 @@ impl Desktop for Mac {
         }
     }
 
-    fn window_is_open(&self) -> bool {
+    fn window_shows(&self) -> bool {
         self.window.borrow().is_some()
     }
 

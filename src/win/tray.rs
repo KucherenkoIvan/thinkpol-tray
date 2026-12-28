@@ -126,7 +126,7 @@ impl Desktop for Tray {
     }
 
     fn open_window(&self, _: &Look) {
-        if self.window_is_open() {
+        if self.window.borrow().is_some() {
             // One on its way up asks for it itself.
             return self.hand_over();
         }
@@ -142,8 +142,9 @@ impl Desktop for Tray {
         }
     }
 
-    fn window_is_open(&self) -> bool {
-        self.window.borrow().is_some()
+    /// It is another run's, which has to be told.
+    fn window_shows(&self) -> bool {
+        false
     }
 
     fn confirm(&self, question: Question, yes: Yes<Tray>) {

@@ -27,7 +27,8 @@ pub trait Desktop: Sized + 'static {
     /// Opens the window unless it is open, and brings it to the front.
     fn open_window(&self, look: &Look);
     fn close_window(&self);
-    fn window_is_open(&self) -> bool;
+    /// Whether the window is open and shows what is refused here.
+    fn window_shows(&self) -> bool;
     /// Asks the member, and goes on if they say yes; not while another question is open.
     fn confirm(&self, question: Question, yes: Yes<Self>);
     /// Has an administrator asked by the system; the answer goes to [App::answered].
@@ -150,7 +151,7 @@ impl<D: Desktop> App<D> {
     /// A refusal is read in the window, wherever the click was, and beside
     /// what the service made of the click all the same.
     fn show_refusal(&self) {
-        if self.desktop.window_is_open() {
+        if self.desktop.window_shows() {
             self.watch(OPEN_INTERVAL);
         } else {
             self.open_window();
