@@ -705,6 +705,10 @@ impl Model {
             JoinState::Ended => (Eye::Shut, "In no space", Notice::LinkEnded.text()),
             JoinState::Unspecified => (Eye::Shut, "In no space", ""),
         };
+        let kill_switch = kill_switch(status);
+        // The service has no problem of its own for it here.
+        let open = kill_switch.on && !kill_switch.enforced;
+        let not_as_meant = open || kill_switch.error == "remove_failed";
         let join = self.join.clone().unwrap_or_default();
         let page = if self.link.is_some() || eye == Eye::Shut {
             Page::Join { has_link: self.link.is_some() }
@@ -714,7 +718,7 @@ impl Model {
         };
         Look {
             eye,
-            tint: Tint::Plain,
+            tint: if open { Tint::Orange } else { Tint::Plain },
             title: title.into(),
             // Not one joining's digits over another's form.
             says: match page {
@@ -722,8 +726,8 @@ impl Model {
                 _ => join.join_code,
             },
             failure: self.failure.clone(),
-            lines: vec![],
-            kill_switch: kill_switch(status)
+            lines: not_as_meant.then(|| words("kill_switch_not_enforced", &kill_switch.error)).into_iter().collect(),
+            kill_switch: kill_switch
                 .on
                 .then(|| self.pending.iter().all(|(_, action)| *action != Action::KillSwitch(false))),
             spaces: spaces(status),

@@ -120,6 +120,20 @@ fn a_kill_switch_on_without_a_space_can_be_turned_off() {
     assert_eq!(hearing(&connected()).look().kill_switch, None, "in a space it is with the rest");
 }
 
+/// The service holds it there too, and only the status says that it couldn't.
+#[test]
+fn a_kill_switch_not_as_meant_without_a_space_is_said_to_be() {
+    let with = |on, enforced, error: &str| {
+        let kill_switch = api::KillSwitch { on, enforced, error: error.into(), ..Default::default() };
+        let look = look(&Status { kill_switch: Some(kill_switch), ..no_space() });
+        (look.tint, look.lines)
+    };
+    assert_eq!(with(true, true, ""), (Tint::Plain, vec![]));
+    assert_eq!(with(true, false, "apply_failed"), (Tint::Orange, vec!["Kill switch not in place".into()]));
+    assert_eq!(with(false, false, "remove_failed"), (Tint::Plain, vec!["Kill switch still in place".into()]));
+    assert_eq!(with(false, false, "unsupported"), (Tint::Plain, vec![]));
+}
+
 #[test]
 fn a_kill_switch_that_stays_after_it_was_turned_off_is_said_to() {
     let mut status = connected();
