@@ -169,6 +169,10 @@ fn a_tunnel_just_up_connects_until_a_server_had_its_time_to_answer() {
     assert_eq!(model.look().eye, Eye::Alarm);
 }
 
+fn refused(code: &str, name: &str, value: &str) -> Failure {
+    Failure::Refused(code.into(), [(name.into(), value.into())].into())
+}
+
 #[test]
 fn a_click_shows_until_the_service_says_what_became_of_it() {
     let mut model = hearing(&connected());
@@ -180,7 +184,7 @@ fn a_click_shows_until_the_service_says_what_became_of_it() {
     model.heard(Ok(connected()), at(1));
     assert!(!controls(&model.look()).kill_switch);
 
-    model.done(id, Err(Failure::Refused("kill_switch_not_enforced:apply_failed".into())), at(2));
+    model.done(id, Err(refused("kill_switch_not_enforced", "reason", "apply_failed")), at(2));
     assert_eq!(model.look().failure.as_deref(), Some("Kill switch not in place"));
     // Kept or not is for the next status to say.
     assert!(!controls(&model.look()).kill_switch);
@@ -261,7 +265,7 @@ fn picked_transports_that_dont_answer_are_said_to_once_they_had_their_time() {
 
     // A pick that was refused is not tried.
     let id = model.begin(pick(order(&["tls"])));
-    model.done(id, Err(Failure::Refused("unknown_transport".into())), at(13));
+    model.done(id, Err(Failure::refused("unknown_transport")), at(13));
     model.heard(Ok(status.clone()), at(13));
     assert_eq!(line(&model), Link::Down);
 
@@ -479,7 +483,7 @@ fn a_link_opens_the_form_and_the_joining_goes_to_its_end() {
     assert_eq!(model.look().page, Page::Join { has_link: true });
     assert!(!model.follow_join());
 
-    model.failed(&Failure::Refused("bad_link".into()));
+    model.failed(&Failure::refused("bad_link"));
     assert_eq!(model.look().failure.as_deref(), Some("Not a whole join link"));
     model.joining(progress(JoinState::Connecting));
     assert_eq!(model.look().failure, None);
@@ -594,14 +598,36 @@ fn quitting_asks_by_what_it_ends() {
 
 #[test]
 fn a_refused_quit_says_what_is_still_there() {
-    let says = |code: &str| {
+    let says = |failure| {
         let mut model = hearing(&connected());
-        model.quit_failed(&Failure::Refused(code.into()));
+        model.quit_failed(&failure);
         model.look().failure.unwrap()
     };
-    assert_eq!(says("kill_switch_not_enforced:remove_failed"), "Couldn’t quit: the kill switch is still on");
-    assert_eq!(says("host_not_restored:routes, dns"), "Couldn’t quit: disconnected, but not all put back");
-    assert_eq!(says("not_running"), "Couldn’t quit: Not running");
+    let still_on = refused("kill_switch_not_enforced", "reason", "remove_failed");
+    assert_eq!(says(still_on), "Couldn’t quit: the kill switch is still on");
+    let left = refused("host_not_restored", "left", "routes, dns");
+    assert_eq!(says(left), "Couldn’t quit: disconnected, but not all put back");
+    assert_eq!(says(Failure::refused("not_running")), "Couldn’t quit: Not running");
+}
+
+#[test]
+fn a_refusal_reads_by_its_code_and_details() {
+    for (failure, says) in [
+        (refused("start_failed", "step", "route_table"), "Can’t connect: route table"),
+        (refused("kill_switch_not_enforced", "reason", "apply_failed"), "Kill switch not in place"),
+        (refused("kill_switch_not_enforced", "reason", "remove_failed"), "Kill switch still in place"),
+        (refused("dns_not_protected", "causes", "DNS set by hand on \"Wi-Fi\""), "DNS may go around the tunnel"),
+        (Failure::refused("split_tunnel_incomplete"), "Split tunnel not in place"),
+        (Failure::refused("no_exit"), "No exit offered"),
+        (Failure::refused("closed_off"), "Closed off"),
+        // One of a newer service's.
+        (Failure::refused("out_of_tea"), "Out of tea"),
+        (refused("out_of_tea", "left", "coffee"), "Out of tea: coffee"),
+    ] {
+        let mut model = hearing(&connected());
+        model.failed(&failure);
+        assert_eq!(model.look().failure.as_deref(), Some(says));
+    }
 }
 
 #[test]

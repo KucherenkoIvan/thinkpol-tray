@@ -1,8 +1,8 @@
 //! Serves the stand-in, to try the app against:
 //!   cargo run --example standin -- /tmp/some-folder/api.sock [SCENE]
 //! The start socket is start.sock beside it. Lines on stdin change it: a
-//! scene's name, `approve`, `problem CODE`, `healthy`, `refuse CODE`,
-//! `accept`. It prints the calls it takes.
+//! scene's name, `approve`, `problem CODE`, `healthy`,
+//! `refuse CODE [NAME=VALUE]`, `accept`. It prints the calls it takes.
 
 #[path = "../tests/standin/mod.rs"]
 mod standin;
