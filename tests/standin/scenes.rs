@@ -122,7 +122,7 @@ pub fn scene(name: &str) -> Option<State> {
         "between spaces" | "joining another" => {
             state.others = vec![connected(), other("0b", "office", Mode::Lan)];
             *status = no_space();
-            status.kill_switch.get_or_insert_default().on = true;
+            status.kill_switch = connected().kill_switch;
             if name == "joining another" {
                 state.joining(JoinState::Waiting);
             }

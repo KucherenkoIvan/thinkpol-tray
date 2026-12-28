@@ -755,7 +755,7 @@ fn spaces_that_are_called_alike_are_told_apart() {
         assert!(!name.is_empty() && !names[..i].contains(name), "{names:?}");
         assert_eq!(model.leave_question(&look.spaces[i].id).unwrap().0, format!("Leave {name}?"));
     }
-    assert_eq!(names.len(), 4);
+    assert_eq!(names, ["Space 0c5e5e5e", "Space 0d5e5e5e", "home (0a5e5e5e)", "home (0b5e5e5e)"]);
     let active = look.spaces.iter().find(|s| s.active).unwrap();
     assert_eq!(
         (&look.title, &controls(&look).space, &controls(&look).space_id),
