@@ -67,6 +67,7 @@ fn every_scene_has_its_eye() {
         ("retrying", Alarm, Red),
         ("removed", Shut, Plain),
         ("at rest", Open, Plain),
+        ("links", Open, Plain),
         ("two spaces", Open, Plain),
         ("spaces alike", Open, Plain),
         ("between spaces", Shut, Plain),
@@ -255,7 +256,10 @@ fn links_show_how_they_do_only_while_connected() {
     assert_eq!(links(&status), [Link::Off, Link::Off]);
     // One that is suspended is well.
     let resting = Link::Up("at rest".into());
-    assert_eq!(links(&scene("at rest").unwrap().status), [resting.clone(), resting]);
+    assert_eq!(links(&scene("at rest").unwrap().status), [resting.clone(), resting.clone()]);
+    let connecting = Link::Untold("connecting…");
+    let each = [resting, connecting.clone(), connecting, Link::Untold("not used yet"), Link::Down];
+    assert_eq!(links(&scene("links").unwrap().status), each);
 }
 
 #[test]
@@ -289,36 +293,6 @@ fn off() -> TransportChoice {
 
 fn pick(choice: TransportChoice) -> Action {
     Action::Transports { node_id: "a1".into(), choice }
-}
-
-#[test]
-fn picked_transports_that_dont_answer_are_said_to_once_they_had_their_time() {
-    let line = |model: &Model| controls(&model.look()).entry_nodes[0].link.clone();
-    let mut status = scene("transport silent").unwrap().status;
-    let mut model = hearing(&connected());
-
-    let id = model.begin(pick(order(&["reality"])));
-    model.heard(Ok(status.clone()), at(1));
-    assert_eq!(line(&model), Link::Off);
-    model.done(id, Ok(status.clone()), at(1));
-    model.heard(Ok(status.clone()), at(9));
-    assert_eq!(line(&model), Link::Off);
-    model.heard(Ok(status.clone()), at(12));
-    assert_eq!(line(&model), Link::Down);
-
-    // A pick that was refused is not tried.
-    let id = model.begin(pick(order(&["tls"])));
-    model.done(id, Err(Failure::refused("unknown_transport")), at(13));
-    model.heard(Ok(status.clone()), at(13));
-    assert_eq!(line(&model), Link::Down);
-
-    // Picked once more, it is tried once more.
-    let id = model.begin(pick(order(&["reality"])));
-    model.done(id, Ok(status.clone()), at(20));
-    assert_eq!(line(&model), Link::Off);
-    status.data_plane.as_mut().unwrap().neighbors[0].up = true;
-    model.heard(Ok(status.clone()), at(21));
-    assert_eq!(line(&model), Link::Up("reality, 14 ms".into()));
 }
 
 #[test]

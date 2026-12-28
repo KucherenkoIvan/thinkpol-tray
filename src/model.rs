@@ -178,9 +178,11 @@ pub struct Device {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Link {
-    /// There is none to speak of: not connected, turned off, or just picked.
+    /// There is none to speak of: not connected, or turned off.
     Off,
     Up(String),
+    /// Nobody knows yet: it is being dialed, or was never used.
+    Untold(&'static str),
     Down,
 }
 
@@ -279,8 +281,8 @@ pub struct Model {
     failure: Option<String>,
     /// What an administrator is being asked.
     pub asking: Option<Ask>,
-    /// The servers whose transports were just picked, and when.
-    picks: Vec<(String, SystemTime)>,
+    /// When transports were last picked.
+    picked: Option<SystemTime>,
 
     /// A link that was opened and waits for the form.
     pub link: Option<String>,
@@ -311,7 +313,7 @@ impl Model {
             last_id: 0,
             failure: None,
             asking: None,
-            picks: vec![],
+            picked: None,
             link: None,
             join: None,
             join_watched: false,
@@ -342,7 +344,6 @@ impl Model {
             self.failure = None;
         }
         self.pending.retain(|(id, _)| id.is_some());
-        self.picks.retain(|(_, since)| !lasted(*since, now, FIRST_ANSWER));
         match answer {
             Ok(status) => {
                 if let Some(away) = &self.away {
@@ -359,7 +360,7 @@ impl Model {
                 let moved = before.is_some_and(|before| before != status.space_id);
                 if moved {
                     (self.silent_since, self.silence_told, self.exposed_since) = (None, false, None);
-                    self.picks.clear();
+                    self.picked = None;
                 }
                 let was_up = !moved && self.status().is_none_or(|s| s.connection() == ConnectionState::Running);
                 if status.connection() != ConnectionState::Running {
@@ -368,7 +369,7 @@ impl Model {
                     self.up_since = Some(now);
                 }
                 self.first_answer_due =
-                    !self.picks.is_empty() || self.up_since.is_some_and(|since| !lasted(since, now, FIRST_ANSWER));
+                    [self.picked, self.up_since].iter().flatten().any(|since| !lasted(*since, now, FIRST_ANSWER));
                 self.starting = false;
                 if in_space(&status) {
                     self.join = None;
@@ -485,10 +486,10 @@ impl Model {
         }
         for (pending, action) in self.pending.iter_mut().filter(|(pending, _)| *pending == Some(id)) {
             *pending = None;
-            if let (Action::Transports { node_id, choice }, Ok(_)) = (action, &result)
+            if let (Action::Transports { choice, .. }, Ok(_)) = (action, &result)
                 && !choice.off
             {
-                self.picks.push((node_id.clone(), now));
+                self.picked = Some(now);
             }
         }
         match result {
@@ -824,11 +825,7 @@ impl Model {
             exit: status.exit.clone(),
             split_tunnel: status.split_tunnel.clone(),
             rules: status.address_rules.clone(),
-            entry_nodes: status
-                .entry_nodes
-                .iter()
-                .map(|r| entry_node(status, r, shows_links, self.tries_a_pick(&r.node_id)))
-                .collect(),
+            entry_nodes: status.entry_nodes.iter().map(|r| entry_node(status, r, shows_links)).collect(),
             devices: if shows_links { devices(status) } else { vec![] },
             kill_switch: kill_switch.on,
             allow_local_network: kill_switch.allow_local_network,
@@ -855,22 +852,17 @@ impl Model {
         }
         controls
     }
-
-    /// The link over what was picked for a server may still be on its way up.
-    fn tries_a_pick(&self, server: &str) -> bool {
-        let asked = |action: &Action| matches!(action, Action::Transports { node_id, .. } if node_id == server);
-        self.picks.iter().any(|(node_id, _)| node_id == server) || self.pending.iter().any(|(_, action)| asked(action))
-    }
 }
 
-fn entry_node(status: &Status, entry_node: &api::EntryNode, shows_link: bool, tries_a_pick: bool) -> EntryNode {
+fn entry_node(status: &Status, entry_node: &api::EntryNode, shows_link: bool) -> EntryNode {
     let neighbors = status.data_plane.iter().flat_map(|d| &d.neighbors);
     let choice = entry_node.choice.clone().unwrap_or_default();
     let link = match neighbors.into_iter().find(|n| n.node_id == entry_node.node_id) {
         _ if !shows_link || choice.off => Link::Off,
         Some(neighbor) if neighbor.up => Link::Up(link_says(neighbor)),
+        Some(neighbor) if neighbor.dialing => Link::Untold("connecting…"),
+        Some(neighbor) if neighbor.never_used => Link::Untold("not used yet"),
         Some(neighbor) if neighbor.suspended => Link::Up("at rest".into()),
-        _ if tries_a_pick => Link::Off,
         _ => Link::Down,
     };
     EntryNode {

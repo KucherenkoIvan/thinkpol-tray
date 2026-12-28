@@ -10,7 +10,7 @@ use crate::service::api::{
 
 /// Also: "stopped" and "not starting", which only a start socket plays, and
 /// "not installed", which nothing does.
-pub const SCENES: [&str; 29] = [
+pub const SCENES: [&str; 30] = [
     "connected",
     "disconnected",
     "connecting",
@@ -34,6 +34,7 @@ pub const SCENES: [&str; 29] = [
     "retrying",
     "removed",
     "at rest",
+    "links",
     "two spaces",
     "spaces alike",
     "between spaces",
@@ -113,6 +114,22 @@ pub fn scene(name: &str) -> Option<State> {
             for neighbor in &mut status.data_plane.get_or_insert_default().neighbors {
                 (neighbor.up, neighbor.suspended) = (false, true);
             }
+        }
+        // One in each state but up.
+        "links" => {
+            let node = |name: &str| EntryNode { node_id: name.into(), name: name.into(), ..Default::default() };
+            let mut neighbors = vec![];
+            for (name, suspended, dialing, never_used) in [
+                ("at rest", true, false, false),
+                ("dialed again", true, true, false),
+                ("dialed first", false, true, false),
+                ("never used", false, false, true),
+                ("no answer", false, false, false),
+            ] {
+                neighbors.push(Neighbor { node_id: name.into(), suspended, dialing, never_used, ..Default::default() });
+            }
+            status.entry_nodes = neighbors.iter().map(|n| node(&n.node_id)).collect();
+            status.data_plane.get_or_insert_default().neighbors = neighbors;
         }
         "two spaces" => state.others = vec![other("0b", "office", Mode::Lan)],
         "spaces alike" => {

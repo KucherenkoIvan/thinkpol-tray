@@ -1023,6 +1023,7 @@ fn update_space(views: &SpaceViews, controls: &Controls) {
         match &entry_node.link {
             Link::Off => {}
             Link::Up(says) => show_link(line, &NSColor::systemGreenColor(), says),
+            Link::Untold(says) => show_link(line, &NSColor::disabledControlTextColor(), says),
             Link::Down => show_link(line, &NSColor::systemRedColor(), "no answer"),
         }
     }
