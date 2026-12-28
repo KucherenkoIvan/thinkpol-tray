@@ -42,7 +42,7 @@ impl Desktop for Noted {
         let _ = self.open.set(());
     }
     fn close_window(&self) {}
-    fn window_is_open(&self) -> bool {
+    fn window_shows(&self) -> bool {
         self.open.get().is_some()
     }
     fn confirm(&self, question: Question, yes: Yes<Noted>) {

@@ -22,7 +22,7 @@ pub mod api {
 use api::{AddressRule, JoinProgress, Mode, Status};
 
 const OPEN_TIMEOUT: Duration = Duration::from_secs(5);
-const ACTION_TIMEOUT: Duration = Duration::from_secs(60);
+pub const ACTION_TIMEOUT: Duration = Duration::from_secs(60);
 const RETRY_AFTER: Duration = Duration::from_secs(1);
 /// The service's own way up, from the start socket's answer to its first call.
 const START_TIMEOUT: Duration = Duration::from_secs(20);

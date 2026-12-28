@@ -7,7 +7,7 @@ use crate::service::api::{
     self, AddressRule, ConnectionState, HealthLevel, JoinProgress, JoinRequest, JoinState, Mode, Status,
     TransportChoice,
 };
-use crate::service::{Action, Failure};
+use crate::service::{ACTION_TIMEOUT, Action, Failure};
 
 /// A tunnel just up, or transports just picked, have this long until a missing
 /// answer counts.
@@ -237,7 +237,7 @@ struct Away {
     from: Option<String>,
     /// What the space it goes to is called.
     name: String,
-    /// When the service took the call; None until then.
+    /// When the service took the call, or another run of the app made it; None until then.
     since: Option<SystemTime>,
     /// The service has ended.
     ended: bool,
@@ -252,7 +252,9 @@ impl Away {
     }
 
     fn is_late(&self, now: SystemTime) -> bool {
-        self.since.is_some_and(|since| lasted(since, now, BETWEEN_STARTS))
+        // Until it has ended the call may still be on, stopping the space.
+        let allowed = if self.ended { BETWEEN_STARTS } else { ACTION_TIMEOUT };
+        self.since.is_some_and(|since| lasted(since, now, allowed))
     }
 }
 
@@ -390,7 +392,9 @@ impl Model {
             self.away = Some(away);
         }
         let Some(away) = &mut self.away else { return false };
-        away.ended = true;
+        if !away.ended {
+            (away.ended, away.since) = (true, Some(now));
+        }
         let late = away.is_late(now);
         if late {
             (self.away, self.join) = (None, None);

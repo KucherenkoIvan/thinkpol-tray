@@ -717,16 +717,27 @@ fn a_switch_that_another_run_began_ends_by_itself() {
     let mut model = hearing(&two_spaces());
     assert!(model.go(to("0b"), Some(at(1))));
     assert_eq!(model.look().says, "Switching…");
-    model.heard(Ok(two_spaces()), at(30));
-    assert_eq!(model.look().title, "home");
+    // The old space may take its time to stop, and the new one has its own from there.
+    model.heard(Ok(two_spaces()), at(50));
+    model.heard(Err(Failure::Stopped), at(55));
+    model.heard(Err(Failure::Stopped), at(70));
+    assert_eq!(model.look().says, "Switching…");
+    model.heard(Err(Failure::Stopped), at(76));
+    assert_eq!(model.look().says, "Not running");
+
+    // One that never went.
+    let mut model = hearing(&two_spaces());
+    assert!(model.go(to("0b"), Some(at(1))));
+    model.heard(Ok(two_spaces()), at(62));
+    assert_eq!((model.look().title, model.look().failure), ("home".into(), Some("Couldn’t switch to office".into())));
 
     // The other run was there first and went back, which this one saw nothing of.
-    assert!(model.go(to("0b"), Some(at(31))));
+    assert!(model.go(to("0b"), Some(at(63))));
     model.stays();
-    assert!(model.go(to("0a"), Some(at(32))));
-    assert!(!model.heard(Err(Failure::Stopped), at(32)));
+    assert!(model.go(to("0a"), Some(at(64))));
+    assert!(!model.heard(Err(Failure::Stopped), at(64)));
     assert_eq!((model.look().title.as_str(), model.look().says.as_str()), ("home", "Switching…"));
-    model.heard(Ok(two_spaces()), at(33));
+    model.heard(Ok(two_spaces()), at(65));
     assert_eq!(eye_and_words(&model), eye_and_words(&hearing(&two_spaces())));
 
     // The eye is orange all the while that the kill switch is off.
