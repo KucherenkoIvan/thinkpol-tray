@@ -27,7 +27,7 @@ Without a right scene it lists them; a line on its input changes to another. Giv
 
 On Windows the socket is a pipe's path, `\\.\pipe\standin`, and the stand-in runs as an administrator: the app talks to no other's pipe. Give the app the name of a service that isn't there as `--start-socket`.
 
-A debug build also draws itself, light and dark, into PNG files: `--shot PATH window` (or `addresses`, `quit`, `leave`, a join link, an entry node's name for its picker).
+A debug build also draws itself, light and dark, into PNG files: `--shot PATH window` (or `addresses`, `quit`, `leave`, `leave NAME` of another space, a join link, an entry node's name for its picker).
 
 ## The code
 
