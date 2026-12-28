@@ -198,7 +198,7 @@ impl Picker {
 
     pub fn show(&self, entry_node: &EntryNode) {
         let says = entry_node.choice_says();
-        self.button.setTitle(&text(&format!("{says}  ")));
+        self.button.setTitle(&text(&says));
         named(&self.button, &format!("Transports to {}: {says}", self.name));
         let TransportChoice { off, order } = &entry_node.choice;
         for (i, row) in self.rows.iter().enumerate() {
