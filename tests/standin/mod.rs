@@ -47,6 +47,8 @@ pub struct State {
     pub closed: bool,
     /// How long connecting takes.
     pub connects_in: Duration,
+    /// How long a refresh takes.
+    pub refreshes_in: Duration,
     /// The service is gone once the answer to the last call is out.
     pub ended: bool,
 }
@@ -122,6 +124,9 @@ impl StandIn {
                 .unwrap();
             let _ = respond.send_response(head, true);
             return;
+        }
+        if method == "Refresh" {
+            tokio::time::sleep(self.change(|s| s.refreshes_in)).await;
         }
         if method == "Connect" {
             tokio::time::sleep(self.change(|s| s.connects_in)).await;
@@ -284,6 +289,7 @@ impl State {
                 };
                 (String::new(), Box::new(stop))
             }
+            "Refresh" => (String::new(), Box::new(|_| {})),
             "Quit" => (String::new(), Box::new(|s| s.ended = true)),
             "Leave" => {
                 let id = read::<api::LeaveRequest>(message).space_id;

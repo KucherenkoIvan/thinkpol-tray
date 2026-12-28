@@ -128,6 +128,23 @@ fn a_member_goes_between_their_spaces_and_joins_a_third() {
     let at = |name: &'static str| move |look: &Look| matches!(&look.page, Page::Space(c) if c.space == name);
     running.until(at("home"));
 
+    // One refresh at a time, and none of the form's; one that fails says nothing.
+    let refreshing = |look: &Look| matches!(&look.page, Page::Space(c) if c.refreshing);
+    let refreshes = || running.service.change(|s| s.calls.iter().filter(|call| *call == "Refresh").count());
+    app.refresh();
+    app.refresh();
+    assert!(app.with_look(refreshing));
+    running.until(|look| !refreshing(look));
+    assert_eq!(refreshes(), 1);
+    running.service.change(|s| s.refuse = Some("unimplemented".into()));
+    app.refresh();
+    running.until(|look| !refreshing(look));
+    assert_eq!(refreshes(), 2);
+    running.service.change(|s| s.refuse = None);
+    app.link_opened("thinkpol://join/x".into());
+    app.refresh();
+    assert!(!app.with_look(refreshing));
+
     app.command(Command::Activate(id("0b")));
     running.until(at("office"));
     app.command(Command::Activate(id("0a")));

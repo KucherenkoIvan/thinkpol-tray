@@ -121,6 +121,8 @@ pub struct Controls {
     /// As a sentence has it: its name, if it has one.
     pub space: String,
     pub space_id: String,
+    /// The links are being asked how they are.
+    pub refreshing: bool,
     /// Meant to be up, whether or not it is.
     pub on: bool,
     pub lan: bool,
@@ -285,6 +287,7 @@ pub struct Model {
     join: Option<JoinProgress>,
     join_watched: bool,
     away: Option<Away>,
+    refreshing: bool,
     /// The active space of the last status.
     space_id: Option<String>,
 
@@ -313,6 +316,7 @@ impl Model {
             join: None,
             join_watched: false,
             away: None,
+            refreshing: false,
             space_id: None,
             up_since: None,
             first_answer_due: false,
@@ -454,6 +458,17 @@ impl Model {
         if let (Err(failure), Service::Looking) = (result, &self.service) {
             self.service = Service::Failed(failure);
         }
+    }
+
+    /// False where the window has no links to show, or while they are being asked.
+    pub fn refresh(&mut self) -> bool {
+        let asks = !self.refreshing && matches!(self.look().in_window().page, Page::Space(_));
+        self.refreshing |= asks;
+        asks
+    }
+
+    pub fn refreshed(&mut self) {
+        self.refreshing = false;
     }
 
     pub fn begin(&mut self, action: Action) -> u32 {
@@ -802,6 +817,7 @@ impl Model {
         let mut controls = Controls {
             space: space(status),
             space_id: status.space_id.clone(),
+            refreshing: self.refreshing,
             on: status.connection() != ConnectionState::Stopped,
             lan,
             exits: status.exits.iter().map(|e| e.name.clone()).collect(),

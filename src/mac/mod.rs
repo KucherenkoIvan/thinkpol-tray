@@ -242,7 +242,7 @@ fn resolved(color: &NSColor, appearance: &NSAppearance) -> CFRetained<CGColor> {
     resolved.into_inner().expect("the block runs at once").into()
 }
 
-/// The keys of editing, which come with a menu that a menu bar app never shows.
+/// The keys of editing and of the window, which come with a menu that a menu bar app never shows.
 fn edit_menu(mtm: MainThreadMarker) -> Retained<NSMenu> {
     let main = NSMenu::new(mtm);
     let edit = NSMenu::new(mtm);
@@ -252,6 +252,7 @@ fn edit_menu(mtm: MainThreadMarker) -> Retained<NSMenu> {
         (ns_string!("Copy"), sel!(copy:), ns_string!("c")),
         (ns_string!("Paste"), sel!(paste:), ns_string!("v")),
         (ns_string!("Select All"), sel!(selectAll:), ns_string!("a")),
+        (ns_string!("Refresh"), sel!(refresh:), ns_string!("r")),
         (ns_string!("Close"), sel!(performClose:), ns_string!("w")),
     ] {
         unsafe { edit.addItemWithTitle_action_keyEquivalent(title, Some(action), key) };

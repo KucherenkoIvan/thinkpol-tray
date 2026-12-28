@@ -9,8 +9,9 @@ use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_se
 use objc2_app_kit::{
     NSAppearanceCustomization, NSApplication, NSButton, NSClickGestureRecognizer, NSColor, NSControlSize,
     NSControlStateValueOn, NSFont, NSFontWeightRegular, NSFontWeightSemibold, NSLineBreakMode, NSMenu, NSMenuItem,
-    NSPopUpButton, NSSegmentSwitchTracking, NSSegmentedControl, NSStackView, NSSwitch, NSTextAlignment, NSTextField,
-    NSUserInterfaceLayoutOrientation, NSView, NSWindow, NSWindowButton, NSWindowDelegate, NSWindowStyleMask,
+    NSPopUpButton, NSProgressIndicator, NSProgressIndicatorStyle, NSSegmentSwitchTracking, NSSegmentedControl,
+    NSStackView, NSSwitch, NSTextAlignment, NSTextField, NSUserInterfaceLayoutOrientation, NSView, NSWindow,
+    NSWindowButton, NSWindowDelegate, NSWindowStyleMask,
 };
 use objc2_core_foundation::CGPoint;
 use objc2_foundation::{
@@ -144,6 +145,8 @@ struct Head {
 }
 
 struct SpaceViews {
+    /// Has its place in the head while nothing is asked too.
+    refreshing: Retained<NSProgressIndicator>,
     on: Retained<NSSwitch>,
     mode: Retained<NSSegmentedControl>,
     exit: Retained<NSPopUpButton>,
@@ -384,6 +387,14 @@ define_class!(
             app().command(Command::Allow);
         }
 
+        /// Cmd+R, wherever in the window the keys go.
+        #[unsafe(method(refresh:))]
+        fn refresh(&self, _: &AnyObject) {
+            if NSApplication::sharedApplication(self.mtm()).modalWindow().is_none() {
+                app().refresh();
+            }
+        }
+
         #[unsafe(method(leave:))]
         fn leave(&self, _: &AnyObject) {
             let id = self.ivars().controls.borrow().as_ref().map(|c| c.space_id.clone());
@@ -515,17 +526,23 @@ impl Window {
         let spaces = !look.spaces.is_empty();
         let (head, page) = match &look.page {
             Page::Nothing | Page::NotInstalled => {
-                let head = self.head(None, false);
+                let head = self.head(&[], false);
                 (Some(head), PageViews::Nothing)
             }
             Page::NotAllowed => {
                 let allow = button(ALLOW, self, sel!(allow:), mtm);
                 allow.setKeyEquivalent(ns_string!("\r"));
-                (Some(self.head(Some(&allow), false)), PageViews::Nothing)
+                (Some(self.head(&[&allow], false)), PageViews::Nothing)
             }
             Page::Space(controls) => {
                 let on: Retained<NSSwitch> = self.switch(CONNECTED, "Connected", NSControlSize::Large);
-                (Some(self.head(Some(&on), spaces)), PageViews::Space(self.space(on, controls)))
+                let refreshing = NSProgressIndicator::new(mtm);
+                refreshing.setStyle(NSProgressIndicatorStyle::Spinning);
+                refreshing.setControlSize(NSControlSize::Small);
+                refreshing.setDisplayedWhenStopped(false);
+                named(&refreshing, "Refreshing");
+                let head = self.head(&[&refreshing, &on], spaces);
+                (Some(head), PageViews::Space(self.space(refreshing, on, controls)))
             }
             Page::Join { has_link } => (None, PageViews::Join(self.join_form(!has_link, spaces))),
             Page::Joining { .. } => (None, PageViews::Joining(self.joining(spaces))),
@@ -537,7 +554,7 @@ impl Window {
         self.ivars().views.replace(Some(Views { head, lines, page }));
     }
 
-    fn head(&self, control: Option<&NSView>, spaces: bool) -> Head {
+    fn head(&self, controls: &[&NSView], spaces: bool) -> Head {
         let mtm = self.mtm();
         let spaces = spaces.then(|| {
             let button = self.spaces_button("");
@@ -550,14 +567,19 @@ impl Window {
         let title: &NSView = head.spaces.as_ref().map_or(&head.title, |button| button);
         let texts = two_lines(title, &head.says, mtm);
         let mut views: Vec<&NSView> = vec![&head.tile, &texts];
-        views.extend(control);
+        views.extend(controls);
         let row = stack(NSUserInterfaceLayoutOrientation::Horizontal, &views, 12.0, mtm);
         self.add(&row, 14.0);
         fill_width(&self.ivars().column, &row, 4.0);
         head
     }
 
-    fn space(&self, on: Retained<NSSwitch>, controls: &Controls) -> SpaceViews {
+    fn space(
+        &self,
+        refreshing: Retained<NSProgressIndicator>,
+        on: Retained<NSSwitch>,
+        controls: &Controls,
+    ) -> SpaceViews {
         let mtm = self.mtm();
         let labels = NSArray::from_slice(&[ns_string!("Tunnel"), ns_string!("LAN")]);
         let mode = unsafe {
@@ -636,6 +658,7 @@ impl Window {
         self.click_anywhere(&leave_row, sel!(leave:));
         self.add_group(&[leave_row]);
         SpaceViews {
+            refreshing,
             on,
             mode,
             exit,
@@ -975,6 +998,11 @@ fn show_link(line: &NSTextField, dot: &NSColor, says: &str) {
 
 fn update_space(views: &SpaceViews, controls: &Controls) {
     let tunnel = !controls.lan;
+    if controls.refreshing {
+        unsafe { views.refreshing.startAnimation(None) };
+    } else {
+        unsafe { views.refreshing.stopAnimation(None) };
+    }
     set(&views.on, controls.on);
     views.mode.setSelectedSegment(controls.lan.into());
     // Without an exit there is only LAN to pick.

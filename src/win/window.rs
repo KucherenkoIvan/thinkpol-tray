@@ -25,6 +25,7 @@ use crate::service::api::{AddressAction, AddressRule, JoinRequest, Mode, Transpo
 const WIDTH: f64 = 440.0;
 const MARGIN: f64 = 20.0;
 const TILE: f64 = 44.0;
+const REFRESHING: f64 = 16.0;
 /// How wide a list or a button for one is.
 const CONTROL: f64 = 180.0;
 const BLUE: u32 = 0x0a_6b_ff;
@@ -88,6 +89,7 @@ pub enum Message {
     AddAddress,
     Form(Field),
     Join,
+    Refresh,
     Nothing,
 }
 
@@ -178,6 +180,11 @@ impl Component for Page {
                     kill_switch: *kill_switch,
                 });
             }
+            Message::Refresh => {
+                if self.dialog.is_none() {
+                    app.refresh();
+                }
+            }
             Message::Nothing => {}
         }
     }
@@ -217,10 +224,21 @@ impl Component for Page {
         let visuals = WindowVisuals::new().backdrop(SystemBackdrop::Mica).maximizable(false);
         context.window_visuals(visuals.client_size(WIDTH, height));
         let dialog = self.dialog(context, &look);
-        context.window_frame(clean(title), ScrollViewer::new().content(list)).content_dialog(dialog)
+        let refresh = context.message(Message::Refresh);
+        let keys = RoutedCallback::new(move |event: KeyEventInfo| {
+            let control = event.modifiers == InputModifiers::CONTROL;
+            let refreshes = event.key == F5 || event.key == VirtualKey::R && control;
+            if refreshes {
+                refresh.call(());
+            }
+            refreshes
+        });
+        let all = Border::new().on_preview_key_down(keys).content(ScrollViewer::new().content(list));
+        context.window_frame(clean(title), all).content_dialog(dialog)
     }
 }
 
+const F5: VirtualKey = VirtualKey(0x74);
 const SPACE: f64 = 3.0;
 const TITLE_BAR: f64 = 48.0;
 
@@ -289,12 +307,20 @@ impl Page {
             .into(),
             _ => Border::new().into(),
         };
-        let control = Border::new().grid_column(2).vertical_alignment(VerticalAlignment::Center).content(control);
+        // It has its place while nothing is asked too.
+        let refreshing: View = if controls(look).is_some_and(|c| c.refreshing) {
+            let ring = ProgressRing::new().is_indeterminate(true).width(32.0).height(32.0);
+            let ring = ring.automation_name("Refreshing");
+            Viewbox::new().width(REFRESHING).height(REFRESHING).content(ring).grid_column(2).into()
+        } else {
+            Border::new().into()
+        };
+        let control = Border::new().grid_column(3).vertical_alignment(VerticalAlignment::Center).content(control);
         Grid::new()
-            .columns([GridLength::Auto, GridLength::Star(1.0), GridLength::Auto])
+            .columns([GridLength::Auto, GridLength::Star(1.0), GridLength::Pixel(REFRESHING), GridLength::Auto])
             .column_spacing(14.0)
             .margin(Thickness::new(1.0, 4.0, 1.0, 14.0))
-            .children((self.tile(look.eye), words, control))
+            .children((self.tile(look.eye), words, refreshing, control))
             .into()
     }
 
