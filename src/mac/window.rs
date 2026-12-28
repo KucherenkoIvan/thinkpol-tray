@@ -741,7 +741,11 @@ impl Window {
             head.tile.show(look.eye, motion);
             head.title.setStringValue(&text(&look.title));
             if let Some(button) = &head.spaces {
-                button.setAttributedTitle(&styled(&look.title, &NSColor::labelColor(), &NSFont::boldSystemFontOfSize(15.0)));
+                button.setAttributedTitle(&styled(
+                    &look.title,
+                    &NSColor::labelColor(),
+                    &NSFont::boldSystemFontOfSize(15.0),
+                ));
                 named(button, &format!("Space: {}", look.title));
             }
             head.says.setStringValue(&text(&look.says));

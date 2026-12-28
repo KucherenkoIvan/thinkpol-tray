@@ -763,6 +763,7 @@ fn spaces_that_are_called_alike_are_told_apart() {
     );
     // One that can't be read can only be left.
     let unreadable = look.spaces.iter().find(|s| s.unreadable).unwrap();
+    assert_eq!(unreadable.says, "Can’t be read");
     for item in items(&look).into_iter().chain(menu::spaces(&look)) {
         if let Item::Pick { enabled, command, .. } = item {
             assert_eq!(enabled, command != Command::Activate(unreadable.id.clone()));
@@ -826,6 +827,16 @@ fn a_joining_from_inside_a_space_is_no_failure() {
     model.heard(Ok(two_spaces()), at(4));
     assert_eq!(eye_and_words(&model), eye_and_words(&hearing(&two_spaces())));
     assert!(!model.follow_join());
+
+    // One that doesn't come back after the approval is down for good.
+    let mut model = hearing(&no_space());
+    model.joining(progress(JoinState::Approved));
+    model.heard(Err(Failure::Stopped), at(1));
+    assert_eq!(model.look().title, "Approved");
+    for second in [60, 62] {
+        model.heard(Err(Failure::Stopped), at(second));
+        assert_eq!(model.look().says, "Not running");
+    }
 }
 
 #[test]
