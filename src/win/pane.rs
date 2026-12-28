@@ -86,7 +86,7 @@ impl Desktop for Pane {
         self.page(Message::Close);
     }
 
-    fn window_is_open(&self) -> bool {
+    fn window_shows(&self) -> bool {
         true
     }
 
