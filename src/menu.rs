@@ -50,6 +50,9 @@ pub fn items(look: &Look) -> Vec<Item> {
     }
     items.extend(look.failure.iter().chain(&look.lines).cloned().map(Item::Line));
     items.push(Item::Separator);
+    if let Some(on) = look.kill_switch {
+        items.push(Item::Pick { label: "Kill switch", on, command: Command::Act(Action::KillSwitch(!on)) });
+    }
     match &look.page {
         Page::Nothing => {}
         Page::NotInstalled => items.extend([pick(INSTALL, Command::Install), Item::Separator]),

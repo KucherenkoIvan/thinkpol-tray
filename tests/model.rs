@@ -94,6 +94,25 @@ fn a_kill_switch_on_but_not_in_place_is_orange() {
     assert_eq!(look(&status).tint, Tint::Red);
 }
 
+/// It stays over a restart, and without a space nothing else would turn it off.
+#[test]
+fn a_kill_switch_on_without_a_space_can_be_turned_off() {
+    let off = Command::Act(Action::KillSwitch(false));
+    let offers = |model: &Model| {
+        let look = model.look();
+        let picks = items(&look);
+        (look.kill_switch, picks.iter().any(|item| matches!(item, Item::Pick { command, .. } if *command == off)))
+    };
+    assert_eq!(offers(&hearing(&no_space())), (None, false));
+    let mut status = no_space();
+    status.kill_switch.get_or_insert_default().on = true;
+    let mut model = hearing(&status);
+    assert_eq!(offers(&model), (Some(true), true));
+    model.begin(Action::KillSwitch(false));
+    assert_eq!(offers(&model), (Some(false), false), "a click stands until it is answered");
+    assert_eq!(hearing(&connected()).look().kill_switch, None, "in a space it is with the rest");
+}
+
 #[test]
 fn a_kill_switch_that_stays_after_it_was_turned_off_is_said_to() {
     let mut status = connected();

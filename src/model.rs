@@ -66,6 +66,8 @@ pub struct Look {
     pub failure: Option<String>,
     /// The problems.
     pub lines: Vec<String>,
+    /// On without a space, as it stays over a restart until somebody turns it off.
+    pub kill_switch: Option<bool>,
     pub page: Page,
 }
 
@@ -526,6 +528,7 @@ impl Model {
             says,
             failure: self.failure.clone(),
             lines: vec![],
+            kill_switch: None,
             page: Page::Nothing,
         };
         match &self.service {
@@ -583,6 +586,9 @@ impl Model {
             },
             failure: self.failure.clone(),
             lines: vec![],
+            kill_switch: kill_switch(status)
+                .on
+                .then(|| self.pending.iter().all(|(_, action)| *action != Action::KillSwitch(false))),
             page,
         }
     }
@@ -624,7 +630,7 @@ impl Model {
         let title = if status.space_name.is_empty() { "thinkpol".into() } else { status.space_name.clone() };
         let shows_links = matches!(eye, Eye::Open | Eye::Alarm) && status.connection() == ConnectionState::Running;
         let page = Page::Space(self.controls(status, lan, shows_links));
-        Look { eye, tint, title, says, failure: self.failure.clone(), lines, page }
+        Look { eye, tint, title, says, failure: self.failure.clone(), lines, kill_switch: None, page }
     }
 
     fn controls(&self, status: &Status, lan: bool, shows_links: bool) -> Controls {

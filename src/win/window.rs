@@ -8,6 +8,7 @@ use std::time::{Duration, SystemTime};
 use windows_reactor::*;
 use windows_sys::Win32::Foundation::{FILETIME, RECT, SYSTEMTIME};
 use windows_sys::Win32::Globalization::{GetTimeFormatEx, TIME_NOSECONDS};
+use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow};
 use windows_sys::Win32::System::SystemInformation::{ComputerNamePhysicalDnsHostname, GetComputerNameExW};
 use windows_sys::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
 use windows_sys::Win32::UI::HiDpi::GetDpiForSystem;
@@ -24,6 +25,8 @@ use crate::service::api::{AddressAction, AddressRule, JoinRequest, Mode, Transpo
 const WIDTH: f64 = 440.0;
 const MARGIN: f64 = 20.0;
 const TILE: f64 = 44.0;
+/// How wide a list or a button for one is.
+const CONTROL: f64 = 180.0;
 const BLUE: u32 = 0x0a_6b_ff;
 const RED: u32 = 0xe5_48_4d;
 const RULES: [(AddressAction, &str); 3] =
@@ -71,6 +74,7 @@ impl Default for Form {
 #[derive(Clone)]
 pub enum Message {
     Show(Option<Motion>),
+    Shown,
     Front,
     Close,
     Ask(Rc<Question>, fn(&App)),
@@ -121,9 +125,16 @@ impl Component for Page {
                 if motion == Some(Motion::Waves) && super::bar::moves() {
                     self.go_on(Waves::SetOut, context);
                 }
+                let _ = context.run_window(|_| Message::Shown);
             }
             Message::Waves(waves) => self.go_on(waves, context),
+            // The page has its height now, which may be more than the one before it had.
+            Message::Shown => drop(context.run_window(|window| {
+                keep_on_screen(window.as_raw());
+                Message::Nothing
+            })),
             Message::Front => drop(context.run_window(|window| {
+                keep_on_screen(window.as_raw());
                 bring_forward(window.as_raw());
                 Message::Nothing
             })),
@@ -188,8 +199,8 @@ impl Component for Page {
         page.lines(&look, declined);
         match &look.page {
             model::Page::Space(controls) => page.space(controls),
-            model::Page::Join { has_link } => page.join(&self.form, *has_link),
-            model::Page::Joining { join_code, until } => page.joining(join_code, *until),
+            model::Page::Join { has_link } => page.join(&self.form, *has_link, look.kill_switch),
+            model::Page::Joining { join_code, until } => page.joining(join_code, *until, look.kill_switch),
             _ => {}
         }
         let Build { views, height, .. } = page;
@@ -332,7 +343,7 @@ impl Page {
             let picked = RULES.iter().position(|(action, _)| *action == rule.action());
             let (all, without) = (rules.to_vec(), [&rules[..i], &rules[i + 1..]].concat());
             let pick = pick(&name, RULES.map(|(_, label)| label.to_owned()), picked, "");
-            let pick = pick.on_selection_changed(context.callback(move |index: Option<usize>| {
+            let pick = pick.width(120.0).on_selection_changed(context.callback(move |index: Option<usize>| {
                 let Some((action, _)) = index.and_then(|index| RULES.get(index)) else { return Message::Nothing };
                 let mut rules = all.clone();
                 rules[i].action = (*action).into();
@@ -346,7 +357,10 @@ impl Page {
                 .children((text(&name), pick.grid_column(1), remove.grid_column(2)))
                 .into()
         };
-        let list = StackPanel::new().spacing(6.0).children(rules.iter().enumerate().map(row).collect::<Vec<_>>());
+        let list = StackPanel::new()
+            .spacing(6.0)
+            .margin(Thickness::xy(0.0, 3.0))
+            .children(rules.iter().enumerate().map(row).collect::<Vec<_>>());
         let mut all: Vec<View> = vec![ScrollViewer::new().max_height(220.0).content(list).into()];
         all.extend(look.failure.iter().map(|failure| bar(failure, InfoBarSeverity::Error)));
         let add = context.message(Message::AddAddress);
@@ -411,7 +425,8 @@ impl Build<'_> {
         // Without an exit there is only LAN to pick.
         let has_tunnel = tunnel || !controls.exits.is_empty();
         let items = has_tunnel.then(|| item("Tunnel", tunnel)).into_iter().chain([item("LAN", !tunnel)]);
-        let mode = SelectorBar::new().automation_name("Mode").items(items.map(View::from).collect::<Vec<_>>());
+        let mode =
+            SelectorBar::new().automation_name("Mode").margin(AIR).items(items.map(View::from).collect::<Vec<_>>());
         self.row(
             text("Mode"),
             mode.on_selected_text_changed(context.callback(|name: Option<Rc<str>>| match name.as_deref() {
@@ -446,8 +461,12 @@ impl Build<'_> {
         self.row(greyed("Through the tunnel", tunnel), split_tunnel);
         self.row(greyed("Apps", false), greyed("Not yet", false));
         self.row(greyed("Sites", false), greyed("Not yet", false));
-        let count = if controls.rules.is_empty() { "None".into() } else { controls.rules.len().to_string() };
-        let addresses = Button::new().content(format!("{count}…")).automation_name(format!("Addresses: {count}"));
+        let count = match controls.rules.len() {
+            0 => "None".to_owned(),
+            1 => "1 address".to_owned(),
+            n => format!("{n} addresses"),
+        };
+        let addresses = Button::new().content(&*count).width(CONTROL).automation_name(format!("Addresses: {count}"));
         let addresses = addresses.is_enabled(tunnel).on_click(context.message(Message::OpenAddresses));
         self.row(greyed("Addresses", tunnel), addresses);
 
@@ -474,8 +493,9 @@ impl Build<'_> {
         self.add(leave.margin(Thickness::new(0.0, 14.0, 0.0, 0.0)), 46.0);
     }
 
-    fn join(&mut self, form: &Form, has_link: bool) {
+    fn join(&mut self, form: &Form, has_link: bool, kill_switch: Option<bool>) {
         let context = self.context;
+        self.kill_switch_now(kill_switch);
         if !has_link {
             let changed = context.callback(|link| Message::Form(Field::Link(link)));
             self.row(text("Join link"), field("Join link", "thinkpol://join/…", &form.link, changed).width(230.0));
@@ -488,7 +508,8 @@ impl Build<'_> {
         self.foot([("Join", Message::Join), ("Cancel", Message::Close)]);
     }
 
-    fn joining(&mut self, join_code: &str, until: Option<SystemTime>) {
+    fn joining(&mut self, join_code: &str, until: Option<SystemTime>, kill_switch: Option<bool>) {
+        self.kill_switch_now(kill_switch);
         let digits = text(if join_code.is_empty() { "– – –" } else { join_code });
         let digits = digits.font_size(34.0).font_weight(FontWeight::SEMI_BOLD);
         let digits = digits.horizontal_alignment(HorizontalAlignment::Center);
@@ -496,6 +517,13 @@ impl Build<'_> {
         self.row(text("Compare with"), text("whoever sent the join link").opacity(QUIET));
         self.row(text("Until"), text(&until.map(time).unwrap_or_default()).opacity(QUIET));
         self.foot([("Close", Message::Close), ("Stop joining", Message::Command(Command::StopJoin))]);
+    }
+
+    /// On without a space. In the form it is another one than what the member picks for it.
+    fn kill_switch_now(&mut self, on: Option<bool>) {
+        if let Some(on) = on {
+            self.switch("Kill switch on this PC", on, true, |on| Message::Act(Action::KillSwitch(on)));
+        }
     }
 
     /// The first is what Enter does.
@@ -514,6 +542,8 @@ impl Build<'_> {
 }
 
 const QUIET: f64 = 0.7;
+/// These controls end in some air of their own, which would put them out of line.
+const AIR: Thickness = Thickness::new(0.0, 0.0, -12.0, 0.0);
 
 /// The one way a string of the service's gets into the window.
 fn text(text: &str) -> TextBlock {
@@ -530,14 +560,14 @@ fn bar(says: &str, severity: InfoBarSeverity) -> View {
 }
 
 fn switch(context: &ViewContext<Page>, name: &str, on: bool, to: impl Fn(bool) -> Message + 'static) -> ToggleSwitch {
-    let switch = ToggleSwitch::new().is_on(on).on_content("").off_content("").min_width(0.0);
+    let switch = ToggleSwitch::new().is_on(on).on_content("").off_content("").min_width(0.0).margin(AIR);
     switch.automation_name(name).on_toggled(context.callback(to))
 }
 
 /// `other` is what it says with none of them picked.
 fn pick(name: &str, items: impl IntoIterator<Item = String>, picked: Option<usize>, other: &str) -> ComboBox {
     let pick = ComboBox::new().items_source(items).selected_index(picked).placeholder_text(clean(other));
-    pick.min_width(150.0).max_width(210.0).automation_name(name)
+    pick.width(CONTROL).automation_name(name)
 }
 
 fn field(name: &str, hint: &str, typed: &str, changed: Callback<Rc<str>>) -> TextBox {
@@ -560,32 +590,61 @@ fn linked(name: &str, link: &Link) -> View {
     StackPanel::new().children((text(name), link.children((dot, text(says).font_size(12.0).opacity(QUIET))))).into()
 }
 
-/// What the member picks for an entry node. The list stays open for more than one.
+/// What the member picks for an entry node. WinUI's own menu would close at each
+/// click; these rows have its sizes and stay.
 fn transports(context: &ViewContext<Page>, entry_node: &EntryNode, name: &str) -> View {
     let TransportChoice { off, order } = &entry_node.choice;
-    let set = |choice| Message::Act(Action::Transports { node_id: entry_node.node_id.clone(), choice });
-    let only = |label: &str, picked: bool, off: bool| -> View {
-        let picks = set(TransportChoice { off, order: vec![] });
-        let picked_now = move |on: Option<bool>| if on == Some(true) { picks.clone() } else { Message::Nothing };
-        RadioButton::new().is_checked(picked).content(label).on_checked(context.callback(picked_now)).into()
-    };
-    let mut rows = vec![only("Automatic", !off && order.is_empty(), false)];
-    rows.extend(entry_node.transports.iter().map(|t| {
-        let name = clean(&t.transport);
+    let only = |off| TransportChoice { off, order: vec![] };
+    let mut picks = vec![("Automatic".to_owned(), !off && order.is_empty(), None, true, only(false))];
+    picks.extend(entry_node.transports.iter().map(|t| {
         let number = order.iter().position(|picked| *picked == t.transport).map(|i| i + 1);
-        let says = number.map_or(name.clone(), |number| format!("{name}, number {number}"));
-        let label = StackPanel::new()
-            .orientation(Orientation::Horizontal)
-            .spacing(10.0)
-            .children((text(&name), text(&number.map(|n| n.to_string()).unwrap_or_default()).opacity(QUIET)));
-        let row = CheckBox::new().is_checked(number.is_some()).content(label).automation_name(says);
-        row.is_enabled(!t.fallback_only).on_click(context.message(set(entry_node.ticked(&t.transport)))).into()
+        (clean(&t.transport), number.is_some(), number, !t.fallback_only, entry_node.ticked(&t.transport))
     }));
-    rows.push(only("Off", *off, true));
+    picks.push(("Off".to_owned(), *off, None, true, only(true)));
+
+    let last = picks.len() - 1;
+    let refs: Vec<ElementRef<Button>> = picks.iter().map(|_| ElementRef::new()).collect();
+    let usable: Rc<[_]> = refs.iter().zip(&picks).filter(|(_, pick)| pick.3).map(|(row, _)| row.clone()).collect();
+    let mut at = 0;
+    let mut rows: Vec<View> = vec![];
+    for (i, (label, picked, number, enabled, choice)) in picks.into_iter().enumerate() {
+        if i == 1 || i == last {
+            let line = Border::new().height(1.0).background(ThemeBrush::PrimaryText).opacity(0.1);
+            rows.push(line.margin(Thickness::xy(-4.0, 1.0)).into());
+        }
+        let mut says = label.clone();
+        says.extend(number.map(|number| format!(", number {number}")));
+        says.push_str(if picked { ", picked" } else { ", not picked" });
+        let tick = FontIcon::new().glyph("\u{e73e}").font_size(12.0).opacity(if picked { 1.0 } else { 0.0 });
+        let number = text(&number.map(|n| n.to_string()).unwrap_or_default()).font_size(12.0).opacity(QUIET);
+        let inside = Grid::new().columns([GridLength::Pixel(28.0), GridLength::Star(1.0), GridLength::Auto]).children(
+            (tick.horizontal_alignment(HorizontalAlignment::Left), text(&label).grid_column(1), number.grid_column(2)),
+        );
+        let (others, here) = (usable.clone(), at);
+        at += usize::from(enabled);
+        let arrows = RoutedCallback::new(move |event: KeyEventInfo| {
+            let to = match event.key {
+                VirtualKey::DOWN => here + 1,
+                VirtualKey::UP => here + others.len() - 1,
+                _ => return false,
+            };
+            others[to % others.len()].request_focus()
+        });
+        let row = Button::new().style(ButtonStyle::Subtle).content(inside).automation_name(says);
+        let row = row.padding(Thickness::new(11.0, 4.0, 11.0, 5.0)).is_enabled(enabled);
+        let row = row.horizontal_alignment(HorizontalAlignment::Stretch);
+        let row = row.horizontal_content_alignment(HorizontalAlignment::Stretch).element_ref(&refs[i]);
+        let picks = Message::Act(Action::Transports { node_id: entry_node.node_id.clone(), choice });
+        let row = row.on_click(context.message(picks));
+        rows.push(Border::new().on_preview_key_down(arrows).content(row).into());
+    }
     let says = clean(&entry_node.choice_says());
-    let button = DropDownButton::new().content(text(&says).max_width(150.0));
-    let rows = Flyout::rich(StackPanel::new().children(rows)).placement(FlyoutPlacement::Bottom);
-    button.automation_name(format!("Transports to {name}: {says}")).flyout_with(rows)
+    // As wide as the lists above it, whatever is picked: the rest is the arrow's.
+    let button = DropDownButton::new().content(text(&says).width(CONTROL - 44.0));
+    // A flyout keeps its content further from its edge than a menu does.
+    let rows = StackPanel::new().spacing(4.0).width(CONTROL - 10.0).margin(Thickness::xy(-12.0, -11.0)).children(rows);
+    let rows = Flyout::rich(rows).placement(FlyoutPlacement::BottomEdgeAlignedRight);
+    button.width(CONTROL).automation_name(format!("Transports to {name}: {says}")).flyout_with(rows)
 }
 
 fn controls(look: &Look) -> Option<&Controls> {
@@ -598,7 +657,9 @@ fn controls(look: &Look) -> Option<&Controls> {
 /// Whether it would change what is shown: WinUI tells of its controls' changes
 /// that came from here as it does of the member's.
 fn changes(look: &Look, action: &Action) -> bool {
-    let Some(controls) = controls(look) else { return false };
+    let Some(controls) = controls(look) else {
+        return matches!((look.kill_switch, action), (Some(on), Action::KillSwitch(to)) if on != *to);
+    };
     let tunnel = !controls.lan;
     match action {
         Action::Connect => !controls.on,
@@ -613,6 +674,22 @@ fn changes(look: &Look, action: &Action) -> bool {
             controls.entry_nodes.iter().any(|node| node.node_id == *node_id && node.choice != *choice)
         }
         Action::AddressRules(rules) => tunnel && controls.rules != *rules,
+    }
+}
+
+/// Moves it up if its foot is under the taskbar.
+fn keep_on_screen(window: *mut core::ffi::c_void) {
+    // SAFETY: both structs may be zero, and the second has its size.
+    unsafe {
+        let (mut at, mut screen): (RECT, MONITORINFO) = std::mem::zeroed();
+        screen.cbSize = size_of::<MONITORINFO>() as u32;
+        GetWindowRect(window, &mut at);
+        GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &mut screen);
+        let over = at.bottom - screen.rcWork.bottom;
+        if over > 0 && IsIconic(window) == 0 {
+            let top = (at.top - over).max(screen.rcWork.top);
+            SetWindowPos(window, std::ptr::null_mut(), at.left, top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        }
     }
 }
 

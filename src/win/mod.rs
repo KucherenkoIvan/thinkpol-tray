@@ -59,21 +59,27 @@ pub fn link(command_line: &str) -> Option<String> {
 /// As it was given, not split into arguments.
 pub fn command_line() -> String {
     // SAFETY: the system's own string, which ends with a 0 and stays.
-    unsafe {
-        let line = GetCommandLineW();
-        let n = (0..).take_while(|&i| *line.add(i) != 0).count();
-        String::from_utf16_lossy(std::slice::from_raw_parts(line, n))
-    }
+    unsafe { text(GetCommandLineW()) }
 }
 
 pub fn run(options: Options, calls: Handle) {
     unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+    install::hold_this();
     if options.window { pane::run(options, calls) } else { tray::run(options, calls) }
 }
 
 /// As the system's calls take a string: with a 0 at the end.
 pub fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().filter(|&c| c != 0).chain([0]).collect()
+}
+
+/// # Safety
+/// It ends with a 0.
+unsafe fn text(from: *const u16) -> String {
+    unsafe {
+        let n = (0..).take_while(|&i| *from.add(i) != 0).count();
+        String::from_utf16_lossy(std::slice::from_raw_parts(from, n))
+    }
 }
 
 /// A string of the service's as it gets into the system's own windows and menus.

@@ -94,7 +94,12 @@ async fn serve(service: StandIn, socket: PathBuf, name: String, down: bool) {
             service.change(|s| s.ended = false);
             continue;
         }
-        start.notified().await;
+        // Windows would start it by its name, which the stand-in has none of.
+        if cfg!(windows) {
+            tokio::time::sleep(Duration::from_secs(3)).await;
+        } else {
+            start.notified().await;
+        }
         service.change(|s| {
             s.ended = false;
             s.status.connection = service::api::ConnectionState::Stopped.into();

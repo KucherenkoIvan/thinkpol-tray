@@ -17,7 +17,6 @@ use crate::model::{Ask, Look, Motion, Notice};
 pub type App = crate::app::App<Pane>;
 
 pub struct Pane {
-    options: Options,
     /// To the window's one component, once it is there.
     page: RefCell<Option<LocalSender<Message>>>,
 }
@@ -34,7 +33,7 @@ pub fn app() -> Rc<App> {
 pub fn run(options: Options, calls: Handle) {
     mailbox::open(mailbox::WINDOW, Reader { told, message: |_, _, _| false });
     let (socket, start_socket) = (options.socket.clone(), options.start_socket.clone());
-    let pane = Pane { options, page: RefCell::default() };
+    let pane = Pane { page: RefCell::default() };
     let _ = APP.with(|cell| cell.set(Rc::new(App::new(pane, socket, start_socket, calls))));
     if let Err(error) = windows_reactor::App::run_component::<Page>(()) {
         eprintln!("the window can’t be opened: {error}");
@@ -96,9 +95,8 @@ impl Desktop for Pane {
     }
 
     fn ask(&self, ask: Ask) {
-        let options = self.options.clone();
         std::thread::spawn(move || {
-            let answer = install::ask(ask, &options);
+            let answer = install::ask(ask);
             Pane::post(move |app| app.answered(ask, answer));
         });
     }

@@ -157,9 +157,8 @@ impl Desktop for Tray {
     }
 
     fn ask(&self, ask: Ask) {
-        let options = self.options.clone();
         std::thread::spawn(move || {
-            let answer = install::ask(ask, &options);
+            let answer = install::ask(ask);
             Tray::post(move |app| app.answered(ask, answer));
         });
     }
