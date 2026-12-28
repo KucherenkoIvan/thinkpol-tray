@@ -6,6 +6,7 @@ mod bar;
 mod controls;
 pub mod eye;
 mod notify;
+mod picker;
 #[cfg(debug_assertions)]
 mod shot;
 mod window;
