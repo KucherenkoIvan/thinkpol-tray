@@ -137,7 +137,6 @@ fn a_member_goes_between_their_spaces_and_joins_a_third() {
     app.link_opened("thinkpol://join/x".into());
     assert_eq!(app.with_look(Look::in_window).page, Page::Join { has_link: true });
     app.join(service::api::JoinRequest::default());
-    app.join(service::api::JoinRequest::default()); // a second press
     running.until(|look| look.says == "417 702" && look.spaces.len() == 2);
     app.command(Command::Activate(id("0b")));
     running.until(at("office"));
@@ -162,6 +161,15 @@ fn a_member_goes_between_their_spaces_and_joins_a_third() {
     let look = running.until(|look| look.failure.is_some());
     assert_eq!((look.title.as_str(), look.failure.as_deref()), ("friends", Some("Started with other files")));
     assert_eq!(app.desktop.goes.take(), [Some(Going::To(id("0b"))), None]);
+
+    // A second press of Join is none.
+    app.link_opened("thinkpol://join/x".into());
+    app.join(service::api::JoinRequest::default());
+    app.join(service::api::JoinRequest::default());
+    running.until(|look| look.failure.is_some());
+    app.window_closed();
+    let joins = running.service.change(|s| s.calls.iter().filter(|call| call.starts_with("Join ")).count());
+    assert_eq!(joins, 3);
     running.service.change(|s| s.refuse = None);
 
     // Another space than the active is left, and only that one.
