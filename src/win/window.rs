@@ -15,9 +15,9 @@ use windows_sys::Win32::UI::HiDpi::GetDpiForSystem;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 use super::eye::{self, Moment};
-use super::pane::{App, app};
-use crate::app::Question;
-use crate::menu::{ALLOW, Command, INSTALL, SPLIT_TUNNELS};
+use super::pane::{App, Pane, app};
+use crate::app::{Question, Yes};
+use crate::menu::{self, ALLOW, Command, INSTALL, Item, SPLIT_TUNNELS};
 use crate::model::{self, Controls, EntryNode, Eye, Link, Look, Motion, THIS_MACHINE, Tint, clean, machine_name};
 use crate::service::Action;
 use crate::service::api::{AddressAction, AddressRule, JoinRequest, Mode, TransportChoice};
@@ -44,7 +44,7 @@ pub struct Page {
 }
 
 enum Dialog {
-    Question(Rc<Question>, fn(&App)),
+    Question(Rc<Question>, Yes<Pane>),
     Addresses,
 }
 
@@ -77,7 +77,7 @@ pub enum Message {
     Shown,
     Front,
     Close,
-    Ask(Rc<Question>, fn(&App)),
+    Ask(Rc<Question>, Yes<Pane>),
     Answered(ContentDialogResult),
     Dark(bool),
     Waves(Waves),
@@ -121,7 +121,7 @@ impl Component for Page {
         let app = app();
         match message {
             Message::Show(motion) => {
-                app.with_look(|look| self.look_changed(look));
+                app.with_look(|look| self.look_changed(&look.in_window()));
                 if motion == Some(Motion::Waves) && super::bar::moves() {
                     self.go_on(Waves::SetOut, context);
                 }
@@ -183,7 +183,7 @@ impl Component for Page {
     }
 
     fn view(&self, _: &(), context: &mut ViewContext<Self>) -> View {
-        let look = app().with_look(Look::clone);
+        let look = app().with_look(Look::in_window);
         let mut page = Build { context, views: vec![], height: 0.0 };
         let title = match &look.page {
             model::Page::Join { .. } => "Join a space",
@@ -197,6 +197,11 @@ impl Component for Page {
         let says = look.says.as_str();
         let declined = (matches!(look.page, model::Page::Join { .. }) && !says.is_empty()).then_some(says);
         page.lines(&look, declined);
+        if !in_the_head && !look.spaces.is_empty() {
+            let none = DropDownButton::new().content(text("None").width(CONTROL - 44.0)).width(CONTROL);
+            let none = none.automation_name("Space: none").menu(spaces_menu(page.context, &look));
+            page.row(text("Space"), none);
+        }
         match &look.page {
             model::Page::Space(controls) => page.space(controls),
             model::Page::Join { has_link } => page.join(&self.form, *has_link, look.kill_switch),
@@ -248,7 +253,7 @@ impl Page {
         let rules = app.with_look(|look| controls(look).map(|c| c.rules.clone()));
         if let Some(mut rules) = rules.filter(|_| !prefix.is_empty()) {
             self.added = Some(prefix.clone());
-            rules.push(AddressRule { prefix, action: AddressAction::Direct.into() });
+            rules.push(AddressRule { prefix, action: AddressAction::Direct.into(), ..Default::default() });
             app.act(Action::AddressRules(rules));
         }
     }
@@ -259,7 +264,18 @@ impl Page {
         let says =
             if look.tint == Tint::Red { says.foreground(ThemeBrush::SystemCritical) } else { says.opacity(QUIET) };
         let words = StackPanel::new().grid_column(1).vertical_alignment(VerticalAlignment::Center);
-        let words = words.children((text(&look.title).font_size(20.0).font_weight(FontWeight::SEMI_BOLD), says));
+        let title = text(&look.title).font_size(20.0).font_weight(FontWeight::SEMI_BOLD);
+        let title: View = if look.spaces.is_empty() {
+            title.into()
+        } else {
+            // Its padding would put the name out of line with the one under it.
+            let arrow = FontIcon::new().glyph("\u{e70d}").font_size(12.0);
+            let name = StackPanel::new().orientation(Orientation::Horizontal).spacing(8.0).children((title, arrow));
+            let name = Button::new().style(ButtonStyle::Subtle).content(name).padding(Thickness::xy(8.0, 2.0));
+            let name = name.margin(Thickness::new(-8.0, 0.0, 0.0, 0.0));
+            name.automation_name(format!("Space: {}", clean(&look.title))).menu(spaces_menu(context, look))
+        };
+        let words = words.children((title, says));
         let does = |label: &str, command| {
             let does = context.message(Message::Command(command));
             Button::new().content(label).style(ButtonStyle::Accent).key_accelerators(enter(&does)).on_click(does).into()
@@ -489,7 +505,7 @@ impl Build<'_> {
         });
         self.switch("Connect at start", controls.connect_on_boot, true, |on| Message::Act(Action::ConnectOnBoot(on)));
         let leave = Button::new().content(text(&format!("Leave {}…", controls.space)));
-        let leave = leave.on_click(context.message(Message::Command(Command::Leave)));
+        let leave = leave.on_click(context.message(Message::Command(Command::Leave(controls.space_id.clone()))));
         self.add(leave.margin(Thickness::new(0.0, 14.0, 0.0, 0.0)), 46.0);
     }
 
@@ -645,6 +661,37 @@ fn transports(context: &ViewContext<Page>, entry_node: &EntryNode, name: &str) -
     let rows = StackPanel::new().spacing(4.0).width(CONTROL - 10.0).margin(Thickness::xy(-12.0, -11.0)).children(rows);
     let rows = Flyout::rich(rows).placement(FlyoutPlacement::BottomEdgeAlignedRight);
     button.width(CONTROL).automation_name(format!("Transports to {name}: {says}")).flyout_with(rows)
+}
+
+/// WinUI's menu has no quieter words beside a name, and its items no ticks here.
+fn spaces_menu(context: &ViewContext<Page>, look: &Look) -> Menu {
+    fn items(from: Vec<Item>, commands: &mut Vec<Command>, keys: &mut u64) -> Vec<MenuItem> {
+        let item = |item| {
+            *keys += 1;
+            let key = *keys;
+            match item {
+                Item::Pick { label, value, on, enabled, command } => {
+                    commands.push(command);
+                    let key = format!("{}", commands.len() - 1);
+                    let tick = if on { "✓  " } else { "" };
+                    let value = if value.is_empty() { String::new() } else { format!("  –  {value}") };
+                    let says = format!("{tick}{}{value}", clean(&label));
+                    Some(if enabled { MenuItem::item(key, says) } else { MenuItem::disabled(key, says) })
+                }
+                Item::Sub { label, picks, .. } => Some(MenuItem::submenu(key, label, items(picks, commands, keys))),
+                Item::Separator => Some(MenuItem::separator(key)),
+                _ => None,
+            }
+        };
+        from.into_iter().filter_map(item).collect()
+    }
+    let mut commands = vec![];
+    let items = items(menu::spaces(look), &mut commands, &mut 0);
+    let picked = move |key: Key| {
+        let at = (0..commands.len()).find(|at| Key::from(at.to_string()) == key);
+        at.map_or(Message::Nothing, |at| Message::Command(commands[at].clone()))
+    };
+    Menu::new(items, context.callback(picked))
 }
 
 fn controls(look: &Look) -> Option<&Controls> {

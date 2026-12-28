@@ -36,6 +36,8 @@ pub struct StandIn {
 #[derive(Default)]
 pub struct State {
     pub status: Status,
+    /// The spaces that aren't active, each as it would be; one without a mode can't be read.
+    pub others: Vec<Status>,
     pub join: Option<JoinProgress>,
     /// The calls taken, in order.
     pub calls: Vec<String>,
@@ -45,7 +47,7 @@ pub struct State {
     pub closed: bool,
     /// How long connecting takes.
     pub connects_in: Duration,
-    /// Quit or Leave was called: the service is gone once its answer is out.
+    /// The service is gone once the answer to the last call is out.
     pub ended: bool,
 }
 
@@ -64,7 +66,7 @@ impl StandIn {
         result
     }
 
-    /// Serves until the returned task is aborted, or a Quit or a Leave.
+    /// Serves until the returned task is aborted, or a call ends the service.
     pub fn serve(&self, socket: &Path) -> JoinHandle<()> {
         let _ = std::fs::remove_file(socket);
         #[allow(unused_mut)]
@@ -195,7 +197,7 @@ impl State {
                 let last = progress.as_ref().is_none_or(|p| p.state() as i32 >= JoinState::Joined as i32);
                 (api::WatchJoinResponse { progress }.encode_to_vec(), last)
             }
-            "Quit" | "Leave" | "StopJoin" => (vec![], true),
+            "Quit" | "Leave" | "StopJoin" | "ActivateSpace" => (vec![], true),
             _ => (api::GetStatusResponse { status: Some(self.status.clone()) }.encode_to_vec(), true),
         }
     }
@@ -269,7 +271,11 @@ impl State {
                     return Some("bad_link".into());
                 }
                 let said = format!("{} {} {} {} {}", r.link, r.name, r.lan, r.tunnel, r.kill_switch);
-                (said, Box::new(|s| s.joining(JoinState::Waiting)))
+                let join = |s: &mut State| {
+                    s.go(scenes::no_space());
+                    s.joining(JoinState::Waiting);
+                };
+                (said, Box::new(join))
             }
             "StopJoin" => {
                 let stop = |s: &mut State| {
@@ -279,7 +285,36 @@ impl State {
                 (String::new(), Box::new(stop))
             }
             "Quit" => (String::new(), Box::new(|s| s.ended = true)),
-            "Leave" => (String::new(), Box::new(|s| (s.status, s.ended) = (scenes::no_space(), true))),
+            "Leave" => {
+                let id = read::<api::LeaveRequest>(message).space_id;
+                if !self.status.spaces.iter().any(|s| s.id == id) {
+                    return Some("unknown_space".into());
+                }
+                let leave = |id: String| {
+                    move |s: &mut State| {
+                        if s.status.space_id == id {
+                            s.go(scenes::no_space());
+                        }
+                        s.others.retain(|other| other.space_id != id);
+                        s.list();
+                    }
+                };
+                (id.clone(), Box::new(leave(id)))
+            }
+            "ActivateSpace" => {
+                let id = read::<api::ActivateSpaceRequest>(message).space_id;
+                let Some(at) = self.others.iter().position(|other| other.space_id == id) else {
+                    return Some("unknown_space".into());
+                };
+                let activate = move |s: &mut State| {
+                    let mut other = s.others.remove(at);
+                    other.connection = s.status.connection;
+                    other.kill_switch = s.status.kill_switch.clone();
+                    s.join = None;
+                    s.go(other);
+                };
+                (id, Box::new(activate))
+            }
             _ => return Some("unimplemented".into()),
         };
         self.calls.push(format!("{method} {call}").trim_end().to_owned());
@@ -287,6 +322,32 @@ impl State {
             change(self);
         }
         self.refuse.clone()
+    }
+
+    /// Has the service end, to go on as this; the space it was in stays the machine's.
+    fn go(&mut self, status: Status) {
+        self.ended = self.status.space_id != status.space_id;
+        let was = std::mem::replace(&mut self.status, status);
+        if !was.space_id.is_empty() {
+            self.others.push(was);
+        }
+        self.list();
+    }
+
+    /// Puts the machine's spaces into the status.
+    pub fn list(&mut self) {
+        let active = Some(&self.status).filter(|s| !s.space_id.is_empty());
+        let space = |s: &Status, active| api::Space {
+            id: s.space_id.clone(),
+            active,
+            name: s.space_name.clone(),
+            mode: s.mode,
+            unreadable: s.mode() == Mode::Unspecified,
+        };
+        let others = self.others.iter().map(|s| space(s, false));
+        let mut spaces: Vec<_> = active.map(|s| space(s, true)).into_iter().chain(others).collect();
+        spaces.sort_by(|a, b| (&a.name, &a.id).cmp(&(&b.name, &b.id)));
+        self.status.spaces = spaces;
     }
 
     /// Turning off the last one that is on disconnects instead.
@@ -307,7 +368,13 @@ impl State {
         self.join = Some(JoinProgress { state: state.into(), join_code, until });
         let going = matches!(state, JoinState::Connecting | JoinState::Waiting | JoinState::Approved);
         match state {
-            JoinState::Joined => self.status = scenes::connected(),
+            JoinState::Joined => {
+                self.status = scenes::connected();
+                if self.others.iter().any(|other| other.space_id == self.status.space_id) {
+                    (self.status.space_id, self.status.space_name) = (scenes::id("0c"), "friends".into());
+                }
+                self.list();
+            }
             _ => {
                 let problem = if going { "joining" } else { "no_space" };
                 self.status.health.get_or_insert_default().problems = vec![problem.into()];

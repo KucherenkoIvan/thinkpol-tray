@@ -23,7 +23,7 @@ use api::{AddressRule, JoinProgress, Mode, Status};
 
 const OPEN_TIMEOUT: Duration = Duration::from_secs(5);
 const ACTION_TIMEOUT: Duration = Duration::from_secs(60);
-const RETRY_AFTER: Duration = Duration::from_secs(2);
+const RETRY_AFTER: Duration = Duration::from_secs(1);
 /// The service's own way up, from the start socket's answer to its first call.
 const START_TIMEOUT: Duration = Duration::from_secs(20);
 /// After this the start socket is asked once more: a start that came while the
@@ -145,9 +145,15 @@ pub async fn quit(socket: &Path) -> Result<(), Failure> {
     ask::<api::QuitResponse>(socket, "Quit", &api::QuitRequest {}).await.map(drop)
 }
 
-/// The service then starts again in no space.
-pub async fn leave(socket: &Path) -> Result<(), Failure> {
-    ask::<api::LeaveResponse>(socket, "Leave", &api::LeaveRequest {}).await.map(drop)
+/// Out of the active space the service then starts again, in none.
+pub async fn leave(socket: &Path, space_id: String) -> Result<(), Failure> {
+    ask::<api::LeaveResponse>(socket, "Leave", &api::LeaveRequest { space_id }).await.map(drop)
+}
+
+/// The service then starts again in that space.
+pub async fn activate(socket: &Path, space_id: String) -> Result<(), Failure> {
+    let request = api::ActivateSpaceRequest { space_id };
+    ask::<api::ActivateSpaceResponse>(socket, "ActivateSpace", &request).await.map(drop)
 }
 
 /// Starts a service that is down, and returns once it takes connections.

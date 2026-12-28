@@ -16,8 +16,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use super::bar::Bar;
 use super::mailbox::{self, Reader, Told};
 use super::{Options, install, shown, wide};
-use crate::app::{Desktop, Question};
-use crate::model::{Ask, Look, Motion, Notice};
+use crate::app::{Desktop, Question, Yes};
+use crate::model::{Ask, Going, Look, Motion, Notice};
 
 type App = crate::app::App<Tray>;
 
@@ -105,6 +105,7 @@ fn told(told: Told, text: String, from: usize) {
             app.desktop.hand_over();
         }
         Told::End => app.desktop.end(),
+        Told::Goes => app.other_goes(mailbox::told_going(&text)),
         Told::Refused => {}
     }
 }
@@ -145,7 +146,7 @@ impl Desktop for Tray {
         self.window.borrow().is_some()
     }
 
-    fn confirm(&self, question: Question, yes: fn(&App)) {
+    fn confirm(&self, question: Question, yes: Yes<Tray>) {
         if self.bar.asking.replace(true) {
             return;
         }
@@ -165,6 +166,10 @@ impl Desktop for Tray {
 
     fn tell(&self, notice: Notice) {
         self.bar.tell(notice);
+    }
+
+    fn goes(&self, going: Option<&Going>) {
+        mailbox::tell_going(self.mailbox(), going);
     }
 
     fn kill_switch_told() -> Option<SystemTime> {

@@ -60,7 +60,7 @@ pub fn stack(
 }
 
 /// A name over a smaller line, at the start of a row.
-pub fn two_lines(name: &NSTextField, line: &NSTextField, mtm: MainThreadMarker) -> Retained<NSStackView> {
+pub fn two_lines(name: &NSView, line: &NSTextField, mtm: MainThreadMarker) -> Retained<NSStackView> {
     let lines = stack(NSUserInterfaceLayoutOrientation::Vertical, &[name, line], 1.0, mtm);
     lines.setAlignment(NSLayoutAttribute::Leading);
     lines.setHuggingPriority_forOrientation(1.0, NSLayoutConstraintOrientation::Horizontal);

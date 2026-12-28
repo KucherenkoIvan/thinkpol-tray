@@ -176,10 +176,16 @@ unsafe fn popup(items: &[Item], commands: &mut Vec<Command>) -> HMENU {
                     AppendMenuW(menu, flags(MF_DISABLED), 0, label(text).as_ptr());
                 }
                 Item::Separator => drop(AppendMenuW(menu, MF_SEPARATOR, 0, null())),
-                Item::Pick { label: name, on, command } => {
+                Item::Pick { label: name, value, on, enabled, command } => {
                     commands.push(command.clone());
                     let tick = if *on { MF_CHECKED } else { MF_UNCHECKED };
-                    AppendMenuW(menu, flags(tick), commands.len(), label(name).as_ptr());
+                    let grey = if *enabled { MF_ENABLED } else { MF_GRAYED };
+                    let mut name = label(name);
+                    if !value.is_empty() {
+                        name.pop();
+                        name.extend(wide(&format!("\t{value}")));
+                    }
+                    AppendMenuW(menu, flags(tick | grey), commands.len(), name.as_ptr());
                 }
                 Item::Sub { label: name, value, picks } => {
                     let sub = popup(picks, commands);

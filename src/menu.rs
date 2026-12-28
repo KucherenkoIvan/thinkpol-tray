@@ -1,6 +1,6 @@
 //! What the menu holds, for the systems' own menus to show.
 
-use crate::model::{Controls, Look, Page};
+use crate::model::{Controls, Look, Page, Space};
 use crate::service::Action;
 
 /// The split tunnels by the service's names, and as the app calls them.
@@ -21,8 +21,11 @@ pub enum Item {
     Line(String),
     Separator,
     Pick {
-        label: &'static str,
+        label: String,
+        /// Quieter, beside the label.
+        value: &'static str,
         on: bool,
+        enabled: bool,
         command: Command,
     },
     Sub {
@@ -39,7 +42,9 @@ pub enum Command {
     Allow,
     Install,
     StopJoin,
-    Leave,
+    /// The spaces are told by their ids.
+    Activate(String),
+    Leave(String),
     Quit,
 }
 
@@ -50,14 +55,18 @@ pub fn items(look: &Look) -> Vec<Item> {
     }
     items.extend(look.failure.iter().chain(&look.lines).cloned().map(Item::Line));
     items.push(Item::Separator);
+    if !look.spaces.is_empty() {
+        items.extend(look.spaces.iter().map(space));
+        items.push(Item::Separator);
+    }
     if let Some(on) = look.kill_switch {
-        items.push(Item::Pick { label: "Kill switch", on, command: Command::Act(Action::KillSwitch(!on)) });
+        items.push(act("Kill switch", on, Action::KillSwitch(!on)));
     }
     match &look.page {
         Page::Nothing => {}
         Page::NotInstalled => items.extend([pick(INSTALL, Command::Install), Item::Separator]),
         Page::NotAllowed => items.extend([pick(ALLOW, Command::Allow), Item::Separator]),
-        Page::Space(controls) => space(controls, &mut items),
+        Page::Space(controls) => settings(controls, &mut items),
         Page::Join { .. } => items.extend([pick("Join…", Command::Window), Item::Separator]),
         Page::Joining { .. } => {
             items.push(pick("Show join code…", Command::Window));
@@ -69,8 +78,27 @@ pub fn items(look: &Look) -> Vec<Item> {
     items
 }
 
-fn space(controls: &Controls, items: &mut Vec<Item>) {
-    let act = |label, on, action| Item::Pick { label, on, command: Command::Act(action) };
+/// What the space's name opens in the window. The active one is left by the row that the
+/// window has for it.
+pub fn spaces(look: &Look) -> Vec<Item> {
+    let leave = |s: &Space| pick(&format!("{}…", s.name), Command::Leave(s.id.clone()));
+    let picks = look.spaces.iter().filter(|s| !s.active).map(leave).collect();
+    let mut items: Vec<Item> = look.spaces.iter().map(space).collect();
+    items.extend([Item::Separator, Item::Sub { label: "Leave", value: "", picks }]);
+    items
+}
+
+fn space(space: &Space) -> Item {
+    Item::Pick {
+        label: space.name.clone(),
+        value: space.says,
+        on: space.active,
+        enabled: !space.unreadable,
+        command: Command::Activate(space.id.clone()),
+    }
+}
+
+fn settings(controls: &Controls, items: &mut Vec<Item>) {
     items.push(match controls.on {
         true => act("Disconnect", false, Action::Disconnect),
         false => act("Connect", false, Action::Connect),
@@ -94,6 +122,10 @@ fn space(controls: &Controls, items: &mut Vec<Item>) {
     items.extend([act("Connect at start", boot, Action::ConnectOnBoot(!boot)), Item::Separator]);
 }
 
-fn pick(label: &'static str, command: Command) -> Item {
-    Item::Pick { label, on: false, command }
+fn act(label: &str, on: bool, action: Action) -> Item {
+    Item::Pick { label: label.into(), value: "", on, enabled: true, command: Command::Act(action) }
+}
+
+fn pick(label: &str, command: Command) -> Item {
+    Item::Pick { label: label.into(), value: "", on: false, enabled: true, command }
 }

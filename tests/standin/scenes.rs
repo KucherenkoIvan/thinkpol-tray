@@ -10,7 +10,7 @@ use crate::service::api::{
 
 /// Also: "stopped" and "not starting", which only a start socket plays, and
 /// "not installed", which nothing does.
-pub const SCENES: [&str; 24] = [
+pub const SCENES: [&str; 29] = [
     "connected",
     "disconnected",
     "connecting",
@@ -33,6 +33,11 @@ pub const SCENES: [&str; 24] = [
     "no exit in use",
     "retrying",
     "removed",
+    "at rest",
+    "two spaces",
+    "spaces alike",
+    "between spaces",
+    "joining another",
     "server",
     "not in group",
 ];
@@ -104,6 +109,24 @@ pub fn scene(name: &str) -> Option<State> {
             status.connection = ConnectionState::Removed.into();
             down(status, "removed_from_space");
         }
+        "at rest" => {
+            for neighbor in &mut status.data_plane.get_or_insert_default().neighbors {
+                (neighbor.up, neighbor.suspended) = (false, true);
+            }
+        }
+        "two spaces" => state.others = vec![other("0b", "office", Mode::Lan)],
+        "spaces alike" => {
+            state.others =
+                vec![other("0b", "home", Mode::Lan), other("0c", "", Mode::Tunnel), other("0d", "", Mode::Unspecified)]
+        }
+        "between spaces" | "joining another" => {
+            state.others = vec![connected(), other("0b", "office", Mode::Lan)];
+            *status = no_space();
+            status.kill_switch.get_or_insert_default().on = true;
+            if name == "joining another" {
+                state.joining(JoinState::Waiting);
+            }
+        }
         "server" => {
             *status = Status {
                 isolation: "container".into(),
@@ -114,7 +137,17 @@ pub fn scene(name: &str) -> Option<State> {
         "not in group" => state.closed = true,
         _ => return None,
     }
+    state.list();
     Some(state)
+}
+
+/// A space's, by its first byte.
+pub fn id(first: &str) -> String {
+    format!("{first}{}", "5e".repeat(15))
+}
+
+fn other(first: &str, name: &str, mode: Mode) -> Status {
+    Status { space_id: id(first), space_name: name.into(), mode: mode.into(), ..connected() }
 }
 
 pub fn connected() -> Status {
@@ -133,6 +166,7 @@ pub fn connected() -> Status {
     };
     Status {
         connection: ConnectionState::Running.into(),
+        space_id: id("0a"),
         space_name: "home".into(),
         mode: Mode::Tunnel.into(),
         split_tunnel: "space".into(),
@@ -146,7 +180,11 @@ pub fn connected() -> Status {
         connect_on_boot: true,
         exits: ["relay-home", "relay-2"].map(|name| Exit { name: name.into() }).into(),
         exit: "relay-home".into(),
-        address_rules: vec![AddressRule { prefix: "203.0.113.0/24".into(), action: AddressAction::Direct.into() }],
+        address_rules: vec![AddressRule {
+            prefix: "203.0.113.0/24".into(),
+            action: AddressAction::Direct.into(),
+            ..Default::default()
+        }],
         entry_nodes: vec![
             entry_node("a1", "relay-home", &[("reality", false), ("udp", false), ("quic", false)]),
             entry_node("b2", "relay-2", &[("reality", false), ("udp", true)]),

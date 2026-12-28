@@ -4,13 +4,14 @@
 
 use std::cell::RefCell;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::time::{Duration, SystemTime};
 
 use tokio::runtime::Handle;
 use tokio::task::AbortHandle;
 
 use crate::menu::Command;
-use crate::model::{Answer, Ask, Look, Model, Motion, Notice, Page, motion};
+use crate::model::{Answer, Ask, Going, Look, Model, Motion, Notice, Page, motion};
 use crate::service::{self, Action, Failure, api};
 
 /// Between two statuses while the window is open, and while it is closed.
@@ -28,14 +29,20 @@ pub trait Desktop: Sized + 'static {
     fn close_window(&self);
     fn window_is_open(&self) -> bool;
     /// Asks the member, and goes on if they say yes; not while another question is open.
-    fn confirm(&self, question: Question, yes: fn(&App<Self>));
+    fn confirm(&self, question: Question, yes: Yes<Self>);
     /// Has an administrator asked by the system; the answer goes to [App::answered].
     fn ask(&self, ask: Ask);
     fn tell(&self, notice: Notice);
+    /// Where the machine goes, or None that it stays, for a window that is another run of
+    /// the app, or for that run's icon.
+    fn goes(&self, _: Option<&Going>) {}
     fn kill_switch_told() -> Option<SystemTime>;
     fn keep_kill_switch_told(told: SystemTime);
     fn end(&self);
 }
+
+/// What follows a yes.
+pub type Yes<D> = Rc<dyn Fn(&App<D>)>;
 
 pub struct Question {
     pub title: String,
@@ -106,7 +113,8 @@ impl<D: Desktop> App<D> {
             Command::Allow => self.ask(Ask::Allow),
             Command::Install => self.ask(Ask::Install),
             Command::StopJoin => self.stop_join(),
-            Command::Leave => self.leave(),
+            Command::Activate(id) => self.activate(id),
+            Command::Leave(id) => self.leave(id),
             Command::Quit => self.quit(),
         }
     }
@@ -129,7 +137,9 @@ impl<D: Desktop> App<D> {
         let socket = self.socket.clone();
         self.call(async move { service::act(&socket, action).await }, move |app, result| {
             let refused = result.is_err();
-            app.model.borrow_mut().done(id, result, SystemTime::now());
+            if !app.model.borrow_mut().done(id, result, SystemTime::now()) {
+                return;
+            }
             app.changed();
             if refused {
                 app.show_refusal();
@@ -156,13 +166,61 @@ impl<D: Desktop> App<D> {
     pub fn join(&self, form: api::JoinRequest) {
         let request = self.model.borrow().join_request(form);
         let socket = self.socket.clone();
-        self.call(async move { service::join(&socket, request).await }, |app, result| match result {
-            Ok(progress) => {
-                app.model.borrow_mut().joining(progress);
-                app.changed();
+        let goes = self.go(Going::Joining);
+        self.call(async move { service::join(&socket, request).await }, move |app, result| {
+            let went = goes && app.went(result.as_ref().err());
+            match result {
+                Ok(progress) => {
+                    app.model.borrow_mut().joining(progress);
+                    app.changed();
+                }
+                Err(_) if went => app.render(None),
+                Err(failure) => app.failed(&failure),
             }
-            Err(failure) => app.failed(&failure),
         });
+    }
+
+    fn activate(&self, id: String) {
+        if !self.go(Going::To(id.clone())) {
+            return;
+        }
+        let socket = self.socket.clone();
+        self.call(async move { service::activate(&socket, id).await }, |app, result| match result {
+            Err(failure) if !app.went(Some(&failure)) => app.failed(&failure),
+            Err(_) => {}
+            Ok(()) => drop(app.went(None)),
+        });
+    }
+
+    /// False if the machine doesn't go, for all the app knows.
+    fn go(&self, going: Going) -> bool {
+        let goes = self.model.borrow_mut().go(going.clone(), None);
+        if goes {
+            self.desktop.goes(Some(&going));
+            self.render(None);
+        }
+        goes
+    }
+
+    /// The end of the call for it. The service may be gone before its answer is here.
+    fn went(&self, failure: Option<&Failure>) -> bool {
+        let went = matches!(failure, None | Some(Failure::Stopped));
+        if went {
+            self.model.borrow_mut().went(SystemTime::now());
+        } else {
+            self.model.borrow_mut().stays();
+            self.desktop.goes(None);
+        }
+        went
+    }
+
+    /// Another run of the app has the machine go there, or not after all.
+    pub fn other_goes(&self, going: Option<Going>) {
+        match going {
+            Some(going) => drop(self.model.borrow_mut().go(going, Some(SystemTime::now()))),
+            None => self.model.borrow_mut().stays(),
+        }
+        self.render(None);
     }
 
     fn ask(&self, ask: Ask) {
@@ -175,7 +233,7 @@ impl<D: Desktop> App<D> {
             return;
         }
         match ask {
-            Ask::Install => self.desktop.confirm(installing(), |app| app.ask_an_administrator(Ask::Install)),
+            Ask::Install => self.desktop.confirm(installing(), Rc::new(|app| app.ask_an_administrator(Ask::Install))),
             Ask::Allow => self.ask_an_administrator(ask),
         }
     }
@@ -210,7 +268,7 @@ impl<D: Desktop> App<D> {
     fn quit(&self) {
         let question = self.model.borrow().quit_question();
         match question {
-            Some(says) => self.desktop.confirm(quitting(says), App::quit_now),
+            Some(says) => self.desktop.confirm(quitting(says), Rc::new(App::quit_now)),
             None => self.quit_now(),
         }
     }
@@ -232,21 +290,26 @@ impl<D: Desktop> App<D> {
         self.show_refusal();
     }
 
-    fn leave(&self) {
-        let question = self.model.borrow().leave_question();
-        if let Some(question) = question {
-            self.desktop.confirm(leaving(question), App::leave_now);
-        }
+    fn leave(&self, id: String) {
+        let Some(question) = self.model.borrow().leave_question(&id) else { return };
+        let asked = question.clone();
+        let yes = move |app: &App<D>| {
+            let still = app.model.borrow().leave_question(&id).as_ref() == Some(&asked);
+            // Asked again if it has come to take more, or less, than the question said.
+            if still { app.leave_now(id.clone()) } else { app.leave(id.clone()) }
+        };
+        self.desktop.confirm(leaving(question), Rc::new(yes));
     }
 
-    fn leave_now(&self) {
+    fn leave_now(&self, id: String) {
         let socket = self.socket.clone();
-        self.call(async move { service::leave(&socket).await }, |app, result| match result {
-            Ok(()) | Err(Failure::Stopped) => {
-                app.model.borrow_mut().left(SystemTime::now());
-                app.render(None);
+        let goes = self.go(Going::Out(id.clone()));
+        self.call(async move { service::leave(&socket, id).await }, move |app, result| {
+            let went = goes && app.went(result.as_ref().err());
+            match result {
+                Err(failure) if !went => app.end_failed("leave", &failure),
+                _ => app.render(None),
             }
-            Err(failure) => app.end_failed("leave", &failure),
         });
     }
 
