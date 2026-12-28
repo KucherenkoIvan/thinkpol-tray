@@ -126,6 +126,14 @@ impl Row {
     }
 }
 
+/// Says that the button opens something under it.
+pub fn chevron(button: &NSButton) {
+    let small = NSImageSymbolConfiguration::configurationWithScale(NSImageSymbolScale::Small);
+    let chevron = NSImage::imageWithSystemSymbolName_accessibilityDescription(ns_string!("chevron.down"), None);
+    button.setImage(chevron.and_then(|image| image.imageWithSymbolConfiguration(&small)).as_deref());
+    button.setImagePosition(NSCellImagePosition::ImageTrailing);
+}
+
 pub struct Picker {
     /// The entry node's.
     pub name: String,
@@ -173,10 +181,7 @@ impl Picker {
 
         let button = button("", target, open, mtm);
         button.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
-        let small = NSImageSymbolConfiguration::configurationWithScale(NSImageSymbolScale::Small);
-        let chevron = NSImage::imageWithSystemSymbolName_accessibilityDescription(ns_string!("chevron.down"), None);
-        button.setImage(chevron.and_then(|image| image.imageWithSymbolConfiguration(&small)).as_deref());
-        button.setImagePosition(NSCellImagePosition::ImageTrailing);
+        chevron(&button);
         button.setAlignment(NSTextAlignment::Left);
         // The rows would move with a width that follows what is picked.
         sized(&button, Some(190.0), None);

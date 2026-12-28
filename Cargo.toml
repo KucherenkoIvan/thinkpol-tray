@@ -49,7 +49,7 @@ windows-sys = { version = "0.101", features = [
 ] }
 
 [dev-dependencies]
-tokio = { version = "1", default-features = false, features = ["macros", "sync"] }
+tokio = { version = "1", default-features = false, features = ["macros", "rt-multi-thread", "sync"] }
 
 [build-dependencies]
 prost-build = { version = "0.14", default-features = false }

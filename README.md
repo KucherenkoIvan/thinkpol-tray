@@ -27,7 +27,7 @@ Without a right scene it lists them; a line on its input changes to another. Giv
 
 On Windows the socket is a pipe's path, `\\.\pipe\standin`, and the stand-in runs as an administrator: the app talks to no other's pipe. Give the app the name of a service that isn't there as `--start-socket`.
 
-A debug build also draws itself, light and dark, into PNG files: `--shot PATH window` (or `addresses`, `quit`, `leave`, a join link, an entry node's name for its picker).
+A debug build also draws itself, light and dark, into PNG files: `--shot PATH window` (or `addresses`, `quit`, `leave`, `leave NAME` of another space, a join link, an entry node's name for its picker).
 
 ## The code
 
@@ -35,4 +35,4 @@ A debug build also draws itself, light and dark, into PNG files: `--shot PATH wi
 - `src/mac/`: AppKit, through [objc2](https://github.com/madsmtm/objc2).
 - `src/win/`: the icon and its menu, which run all day, and the window, a second run of the program that ends when it is closed. WinUI, through [windows-reactor](https://crates.io/crates/windows-reactor), is only in the window's. `install.rs` is the step that asks for an administrator.
 - `windows/pack.py` makes the folder.
-- `proto/localapi.proto` is thinkpol-vpn's `proto/thinkpol/localapi/v1/localapi.proto` as of its commit 40610493.
+- `proto/localapi.proto` is thinkpol-vpn's `proto/thinkpol/localapi/v1/localapi.proto` as of its commit 415f442f.

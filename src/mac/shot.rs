@@ -1,6 +1,6 @@
 //! Pictures of the app for its maker, light and dark, drawn from inside it:
-//! `--shot PATH OF`, where OF is "window", "addresses", "quit", "leave", a link or
-//! the name of an entry node, for its picker; or "closed", which draws nothing and
+//! `--shot PATH OF`, where OF is "window", "addresses", "quit", "leave", "leave NAME" of
+//! another space, a link or the name of an entry node, for its picker; or "closed", which draws nothing and
 //! leaves the app running without its window. Debug builds only.
 
 use std::path::{Path, PathBuf};
@@ -69,7 +69,9 @@ impl Shot {
             }
             pause(1000);
         }
-        app.with_look(crate::menu::items).iter().for_each(|item| println!("{item:?}"));
+        for items in [crate::menu::items, crate::menu::spaces] {
+            app.with_look(items).iter().for_each(|item| println!("{item:?}"));
+        }
         for (dark, suffix) in [(false, "light"), (true, "dark")] {
             let name = unsafe { if dark { NSAppearanceNameDarkAqua } else { NSAppearanceNameAqua } };
             let look = NSAppearance::appearanceNamed(name).expect("the system's own");
@@ -79,8 +81,12 @@ impl Shot {
                 "quit" => {
                     Some(alert(&quitting(model.quit_question().unwrap_or("(asks nothing)".into())), app.desktop.mtm))
                 }
-                "leave" => Some(alert(&leaving(model.leave_question().expect("in a space")), app.desktop.mtm)),
-                _ => None,
+                of => of.strip_prefix("leave").map(|name| {
+                    let status = model.status().expect("the service answers");
+                    let other = status.spaces.iter().find(|s| s.name == name.trim());
+                    let id = other.map_or(&status.space_id, |s| &s.id);
+                    alert(&leaving(model.leave_question(id).expect("in a space")), app.desktop.mtm)
+                }),
             };
             drop(model);
             let window = match &question {

@@ -167,67 +167,8 @@ impl Bar {
     }
 
     fn fill(&self, menu: &NSMenu, look: &Look) {
-        menu.removeAllItems();
-        self.ivars().commands.borrow_mut().clear();
-        self.ivars().says.take();
-        self.append(menu, items(look));
-    }
-
-    fn append(&self, menu: &NSMenu, items: Vec<Item>) {
-        let mtm = self.mtm();
-        for item in items {
-            let entry = match &item {
-                Item::Separator => NSMenuItem::separatorItem(mtm),
-                _ => NSMenuItem::new(mtm),
-            };
-            match item {
-                Item::Separator => {}
-                Item::Title(title) => {
-                    let bold = NSFont::boldSystemFontOfSize(NSFont::systemFontSize());
-                    entry.setAttributedTitle(Some(&styled(&title, &NSColor::labelColor(), &bold)));
-                    entry.setEnabled(false);
-                }
-                Item::Says { text, bad } => {
-                    entry.setAttributedTitle(Some(&says_line(&text, bad)));
-                    entry.setEnabled(false);
-                    self.ivars().says.replace(Some(entry.clone()));
-                }
-                Item::Line(line) => {
-                    entry.setAttributedTitle(Some(&says_line(&line, false)));
-                    entry.setEnabled(false);
-                }
-                Item::Pick { label, on, command } => {
-                    entry.setTitle(&text(label));
-                    entry.setState(if on { NSControlStateValueOn } else { NSControlStateValueOff });
-                    let mut commands = self.ivars().commands.borrow_mut();
-                    entry.setTag(commands.len() as isize);
-                    commands.push(command);
-                    unsafe {
-                        entry.setTarget(Some(self));
-                        entry.setAction(Some(sel!(pick:)));
-                    }
-                }
-                Item::Sub { label, value, picks } => {
-                    let sub = NSMenu::new(mtm);
-                    sub.setAutoenablesItems(false);
-                    self.append(&sub, picks);
-                    entry.setSubmenu(Some(&sub));
-                    let font = NSFont::menuFontOfSize(0.0);
-                    let title = NSMutableAttributedString::from_attributed_nsstring(&styled(
-                        label,
-                        &NSColor::labelColor(),
-                        &font,
-                    ));
-                    title.appendAttributedString(&styled(
-                        &format!("  {value}"),
-                        &NSColor::secondaryLabelColor(),
-                        &font,
-                    ));
-                    entry.setAttributedTitle(Some(&title));
-                }
-            }
-            menu.addItem(&entry);
-        }
+        let says = fill(menu, items(look), &self.ivars().commands, self);
+        self.ivars().says.replace(says);
     }
 
     /// The icon as it rests, for a picture of it.
@@ -235,6 +176,87 @@ impl Bar {
     pub fn picture(look: &Look) -> Retained<NSImage> {
         eye::image(look.eye, EYE, Some(color(look.tint).unwrap_or_else(NSColor::labelColor)))
     }
+}
+
+/// Has the menu hold these; `target`'s `pick:` finds an item's command by its tag. Returns
+/// the line for the state.
+pub fn fill(
+    menu: &NSMenu,
+    items: Vec<Item>,
+    commands: &RefCell<Vec<Command>>,
+    target: &AnyObject,
+) -> Option<Retained<NSMenuItem>> {
+    menu.removeAllItems();
+    commands.borrow_mut().clear();
+    append(menu, items, commands, target)
+}
+
+fn append(
+    menu: &NSMenu,
+    items: Vec<Item>,
+    commands: &RefCell<Vec<Command>>,
+    target: &AnyObject,
+) -> Option<Retained<NSMenuItem>> {
+    let mtm = menu.mtm();
+    let mut state = None;
+    for item in items {
+        let entry = match &item {
+            Item::Separator => NSMenuItem::separatorItem(mtm),
+            _ => NSMenuItem::new(mtm),
+        };
+        match item {
+            Item::Separator => {}
+            Item::Title(title) => {
+                let bold = NSFont::boldSystemFontOfSize(NSFont::systemFontSize());
+                entry.setAttributedTitle(Some(&styled(&title, &NSColor::labelColor(), &bold)));
+                entry.setEnabled(false);
+            }
+            Item::Says { text, bad } => {
+                entry.setAttributedTitle(Some(&says_line(&text, bad)));
+                entry.setEnabled(false);
+                state = Some(entry.clone());
+            }
+            Item::Line(line) => {
+                entry.setAttributedTitle(Some(&says_line(&line, false)));
+                entry.setEnabled(false);
+            }
+            Item::Pick { label, value, on, enabled, command } => {
+                entry.setTitle(&text(&label));
+                if !value.is_empty() {
+                    entry.setAttributedTitle(Some(&with_value(&label, value, enabled)));
+                }
+                entry.setState(if on { NSControlStateValueOn } else { NSControlStateValueOff });
+                entry.setEnabled(enabled);
+                let mut commands = commands.borrow_mut();
+                entry.setTag(commands.len() as isize);
+                commands.push(command);
+                unsafe {
+                    entry.setTarget(Some(target));
+                    entry.setAction(Some(sel!(pick:)));
+                }
+            }
+            Item::Sub { label, value, picks } => {
+                let sub = NSMenu::new(mtm);
+                sub.setAutoenablesItems(false);
+                append(&sub, picks, commands, target);
+                entry.setSubmenu(Some(&sub));
+                entry.setAttributedTitle(Some(&with_value(label, value, true)));
+            }
+        }
+        menu.addItem(&entry);
+    }
+    state
+}
+
+fn with_value(label: &str, value: &str, enabled: bool) -> Retained<NSAttributedString> {
+    let font = NSFont::menuFontOfSize(0.0);
+    let (ink, quiet) = match enabled {
+        true => (NSColor::labelColor(), NSColor::secondaryLabelColor()),
+        false => (NSColor::disabledControlTextColor(), NSColor::disabledControlTextColor()),
+    };
+    let title = NSMutableAttributedString::from_attributed_nsstring(&styled(label, &ink, &font));
+    title.appendAttributedString(&styled(&format!("  {value}"), &quiet, &font));
+    title.into_super()
 }
 
 fn color(tint: Tint) -> Option<Retained<NSColor>> {

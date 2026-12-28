@@ -13,9 +13,9 @@ use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use service::api::{self, AddressAction, AddressRule, ConnectionState, JoinState, Mode, Status, TransportChoice};
 #[cfg(unix)]
 use service::start;
-use service::{Action, Failure, act, join, leave, quit, stop_join, watch, watch_join};
+use service::{Action, Failure, act, activate, join, leave, quit, stop_join, watch, watch_join};
 use standin::StandIn;
-use standin::scenes::scene;
+use standin::scenes::{id, scene};
 #[cfg(unix)]
 use standin::start_socket;
 
@@ -94,7 +94,11 @@ fn every_action_reaches_the_service_and_is_answered_with_its_status() {
             Action::Mode(Mode::Lan),
             Action::Exit("relay-2".into()),
             Action::Transports { node_id: "a1".into(), choice: order.clone() },
-            Action::AddressRules(vec![AddressRule { prefix: "192.0.2.1".into(), action: AddressAction::Block.into() }]),
+            Action::AddressRules(vec![AddressRule {
+                prefix: "192.0.2.1".into(),
+                action: AddressAction::Block.into(),
+                ..Default::default()
+            }]),
         ] {
             status = act(&folder.socket(), action).await.unwrap();
         }
@@ -241,9 +245,9 @@ fn after_leaving_the_service_comes_back_in_no_space() {
         let service = stand_in("connected");
         let serving = service.serve(&folder.socket());
         service.change(|s| s.refuse = Some("files_elsewhere".into()));
-        assert_eq!(leave(&folder.socket()).await, Err(Failure::refused("files_elsewhere")));
+        assert_eq!(leave(&folder.socket(), id("0a")).await, Err(Failure::refused("files_elsewhere")));
         service.change(|s| s.refuse = None);
-        assert_eq!(leave(&folder.socket()).await, Ok(()));
+        assert_eq!(leave(&folder.socket(), id("0a")).await, Ok(()));
         serving.await.unwrap();
         service.change(|s| s.ended = false);
         service.serve(&folder.socket());
@@ -254,6 +258,24 @@ fn after_leaving_the_service_comes_back_in_no_space() {
             () = watching => {}
             answer = heard.recv() => assert_eq!(answer.unwrap().unwrap().health.unwrap().problems, ["no_space"]),
         }
+    });
+}
+
+#[test]
+fn the_service_goes_on_in_the_space_that_was_activated() {
+    run(async {
+        let folder = Folder::new("activate");
+        let service = stand_in("two spaces");
+        let serving = service.serve(&folder.socket());
+        assert_eq!(activate(&folder.socket(), id("0c")).await, Err(Failure::refused("unknown_space")));
+        assert_eq!(activate(&folder.socket(), id("0b")).await, Ok(()));
+        serving.await.unwrap();
+        service.change(|s| s.ended = false);
+        service.serve(&folder.socket());
+        // The one that isn't active is left without an end to anything.
+        assert_eq!(leave(&folder.socket(), id("0a")).await, Ok(()));
+        let status = act(&folder.socket(), Action::Disconnect).await.unwrap();
+        assert_eq!((status.space_name.as_str(), status.spaces.len()), ("office", 1));
     });
 }
 

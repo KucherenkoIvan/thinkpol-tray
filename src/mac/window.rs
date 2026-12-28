@@ -8,8 +8,8 @@ use objc2::runtime::{AnyObject, ProtocolObject, Sel};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSAppearanceCustomization, NSApplication, NSButton, NSClickGestureRecognizer, NSColor, NSControlSize,
-    NSControlStateValueOn, NSFont, NSFontWeightRegular, NSFontWeightSemibold, NSLineBreakMode, NSPopUpButton,
-    NSSegmentSwitchTracking, NSSegmentedControl, NSStackView, NSSwitch, NSTextAlignment, NSTextField,
+    NSControlStateValueOn, NSFont, NSFontWeightRegular, NSFontWeightSemibold, NSLineBreakMode, NSMenu, NSMenuItem,
+    NSPopUpButton, NSSegmentSwitchTracking, NSSegmentedControl, NSStackView, NSSwitch, NSTextAlignment, NSTextField,
     NSUserInterfaceLayoutOrientation, NSView, NSWindow, NSWindowButton, NSWindowDelegate, NSWindowStyleMask,
 };
 use objc2_core_foundation::CGPoint;
@@ -18,13 +18,13 @@ use objc2_foundation::{
 };
 use objc2_quartz_core::CATransaction;
 
-use super::bar::styled;
+use super::bar::{fill, styled};
 use super::controls::*;
 use super::eye::{self, Place};
-use super::picker::{Picker, Row};
+use super::picker::{Picker, Row, chevron};
 use super::{Mac, app, resolved, text};
 use crate::app::Desktop;
-use crate::menu::{ALLOW, Command, SPLIT_TUNNELS};
+use crate::menu::{ALLOW, Command, SPLIT_TUNNELS, spaces};
 use crate::model::{Controls, Device, EntryNode, Eye, Link, Look, Motion, Page, THIS_MACHINE, Tint, machine_name};
 use crate::service::Action;
 use crate::service::api::{AddressAction, AddressRule, JoinRequest, Mode, TransportChoice};
@@ -108,27 +108,29 @@ impl Tile {
 enum Shape {
     Nothing,
     NotAllowed,
-    Space { exits: Vec<String>, other_exit: Option<String>, entry_nodes: Vec<EntryNode> },
-    Join { has_link: bool },
-    Joining,
+    Space { spaces: bool, exits: Vec<String>, other_exit: Option<String>, entry_nodes: Vec<EntryNode> },
+    Join { spaces: bool, has_link: bool },
+    Joining { spaces: bool },
 }
 
 impl Shape {
-    fn of(page: &Page) -> Shape {
-        match page {
+    fn of(look: &Look) -> Shape {
+        let spaces = !look.spaces.is_empty();
+        match &look.page {
             Page::Nothing | Page::NotInstalled => Shape::Nothing,
             Page::NotAllowed => Shape::NotAllowed,
             Page::Space(controls) => {
                 let bare =
                     |r: &EntryNode| EntryNode { choice: TransportChoice::default(), link: Link::Off, ..r.clone() };
                 Shape::Space {
+                    spaces,
                     exits: controls.exits.clone(),
                     other_exit: other_exit(controls),
                     entry_nodes: controls.entry_nodes.iter().map(bare).collect(),
                 }
             }
-            Page::Join { has_link } => Shape::Join { has_link: *has_link },
-            Page::Joining { .. } => Shape::Joining,
+            Page::Join { has_link } => Shape::Join { spaces, has_link: *has_link },
+            Page::Joining { .. } => Shape::Joining { spaces },
         }
     }
 }
@@ -136,6 +138,8 @@ impl Shape {
 struct Head {
     tile: Retained<Tile>,
     title: Retained<NSTextField>,
+    /// In the title's place where it opens the spaces.
+    spaces: Option<Retained<NSButton>>,
     says: Retained<NSTextField>,
 }
 
@@ -233,6 +237,8 @@ pub struct Ivars {
     shape: RefCell<Option<Shape>>,
     views: RefCell<Option<Views>>,
     controls: RefCell<Option<Controls>>,
+    /// The open menu's.
+    commands: RefCell<Vec<Command>>,
     sheet: RefCell<Option<Sheet>>,
 }
 
@@ -298,6 +304,21 @@ define_class!(
             app().with_look(|look| self.show(look, None));
         }
 
+        #[unsafe(method(openSpaces:))]
+        fn open_spaces(&self, button: &NSButton) {
+            let menu = self.spaces_menu();
+            let under = NSPoint::new(0.0, button.bounds().size.height + 4.0);
+            menu.popUpMenuPositioningItem_atLocation_inView(None, under, Some(button));
+        }
+
+        #[unsafe(method(pick:))]
+        fn pick(&self, item: &NSMenuItem) {
+            let command = self.ivars().commands.borrow().get(item.tag() as usize).cloned();
+            if let Some(command) = command {
+                app().command(command);
+            }
+        }
+
         #[unsafe(method(openAddresses:))]
         fn open_addresses_clicked(&self, _: &AnyObject) {
             self.open_addresses();
@@ -315,7 +336,7 @@ define_class!(
                 }
                 sheet.field.setStringValue(ns_string!(""));
                 sheet.added = Some(prefix.clone());
-                rules.push(AddressRule { prefix, action: AddressAction::Direct.into() });
+                rules.push(AddressRule { prefix, action: AddressAction::Direct.into(), ..Default::default() });
             }
             app().act(Action::AddressRules(rules));
         }
@@ -365,7 +386,10 @@ define_class!(
 
         #[unsafe(method(leave:))]
         fn leave(&self, _: &AnyObject) {
-            app().command(Command::Leave);
+            let id = self.ivars().controls.borrow().as_ref().map(|c| c.space_id.clone());
+            if let Some(id) = id {
+                app().command(Command::Leave(id));
+            }
         }
 
         #[unsafe(method(stopJoining:))]
@@ -391,6 +415,7 @@ impl Window {
             shape: RefCell::default(),
             views: RefCell::default(),
             controls: RefCell::default(),
+            commands: RefCell::default(),
             sheet: RefCell::default(),
         });
         let this: Retained<Window> = unsafe { msg_send![super(window), init] };
@@ -425,12 +450,13 @@ impl Window {
 
     pub fn show(&self, look: &Look, motion: Option<Motion>) {
         let ivars = self.ivars();
+        let look = &look.in_window();
         let controls = match &look.page {
             Page::Space(controls) => Some(controls.clone()),
             _ => None,
         };
         ivars.controls.replace(controls);
-        let shape = Shape::of(&look.page);
+        let shape = Shape::of(look);
         if ivars.shape.borrow().as_ref() != Some(&shape) {
             ivars.shape.replace(Some(shape));
             self.build(look);
@@ -486,22 +512,23 @@ impl Window {
         };
         window.setTitle(&text(title));
 
+        let spaces = !look.spaces.is_empty();
         let (head, page) = match &look.page {
             Page::Nothing | Page::NotInstalled => {
-                let head = self.head(None);
+                let head = self.head(None, false);
                 (Some(head), PageViews::Nothing)
             }
             Page::NotAllowed => {
                 let allow = button(ALLOW, self, sel!(allow:), mtm);
                 allow.setKeyEquivalent(ns_string!("\r"));
-                (Some(self.head(Some(&allow))), PageViews::Nothing)
+                (Some(self.head(Some(&allow), false)), PageViews::Nothing)
             }
             Page::Space(controls) => {
                 let on: Retained<NSSwitch> = self.switch(CONNECTED, "Connected", NSControlSize::Large);
-                (Some(self.head(Some(&on))), PageViews::Space(self.space(on, controls)))
+                (Some(self.head(Some(&on), spaces)), PageViews::Space(self.space(on, controls)))
             }
-            Page::Join { has_link } => (None, PageViews::Join(self.join_form(!has_link))),
-            Page::Joining { .. } => (None, PageViews::Joining(self.joining())),
+            Page::Join { has_link } => (None, PageViews::Join(self.join_form(!has_link, spaces))),
+            Page::Joining { .. } => (None, PageViews::Joining(self.joining(spaces))),
         };
         // Under the head, over the rest.
         column.insertArrangedSubview_atIndex(&lines, head.is_some().into());
@@ -510,12 +537,18 @@ impl Window {
         self.ivars().views.replace(Some(Views { head, lines, page }));
     }
 
-    fn head(&self, control: Option<&NSView>) -> Head {
+    fn head(&self, control: Option<&NSView>, spaces: bool) -> Head {
         let mtm = self.mtm();
-        let head = Head { tile: Tile::new(mtm), title: label("", mtm), says: label("", mtm) };
+        let spaces = spaces.then(|| {
+            let button = self.spaces_button("");
+            button.setBordered(false);
+            button
+        });
+        let head = Head { tile: Tile::new(mtm), title: label("", mtm), spaces, says: label("", mtm) };
         head.title.setFont(Some(&NSFont::boldSystemFontOfSize(15.0)));
         head.says.setFont(Some(&NSFont::systemFontOfSize(12.0)));
-        let texts = two_lines(&head.title, &head.says, mtm);
+        let title: &NSView = head.spaces.as_ref().map_or(&head.title, |button| button);
+        let texts = two_lines(title, &head.says, mtm);
         let mut views: Vec<&NSView> = vec![&head.tile, &texts];
         views.extend(control);
         let row = stack(NSUserInterfaceLayoutOrientation::Horizontal, &views, 12.0, mtm);
@@ -618,8 +651,33 @@ impl Window {
         }
     }
 
-    fn join_form(&self, asks_link: bool) -> JoinViews {
+    /// Opens them.
+    fn spaces_button(&self, title: &str) -> Retained<NSButton> {
+        let button = button(title, self, sel!(openSpaces:), self.mtm());
+        button.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
+        chevron(&button);
+        button
+    }
+
+    /// The way back into a space from none.
+    fn add_spaces(&self) {
+        let button = self.spaces_button("None");
+        named(&button, "Space: none");
+        self.add_group(&[row(&label("Space", self.mtm()), &[&button], self.mtm())]);
+    }
+
+    fn spaces_menu(&self) -> Retained<NSMenu> {
+        let menu = NSMenu::new(self.mtm());
+        menu.setAutoenablesItems(false);
+        fill(&menu, app().with_look(spaces), &self.ivars().commands, self);
+        menu
+    }
+
+    fn join_form(&self, asks_link: bool, spaces: bool) -> JoinViews {
         let mtm = self.mtm();
+        if spaces {
+            self.add_spaces();
+        }
         let switch = |name: &str| {
             let switch = self.switch(0, name, NSControlSize::Small);
             set(&switch, true);
@@ -651,8 +709,11 @@ impl Window {
         form
     }
 
-    fn joining(&self) -> JoiningViews {
+    fn joining(&self, spaces: bool) -> JoiningViews {
         let mtm = self.mtm();
+        if spaces {
+            self.add_spaces();
+        }
         let views = JoiningViews { join_code: label("", mtm), until: label("", mtm) };
         let semibold = unsafe { NSFontWeightSemibold };
         views.join_code.setFont(Some(&NSFont::monospacedDigitSystemFontOfSize_weight(34.0, semibold)));
@@ -679,6 +740,14 @@ impl Window {
         if let Some(head) = &views.head {
             head.tile.show(look.eye, motion);
             head.title.setStringValue(&text(&look.title));
+            if let Some(button) = &head.spaces {
+                button.setAttributedTitle(&styled(
+                    &look.title,
+                    &NSColor::labelColor(),
+                    &NSFont::boldSystemFontOfSize(15.0),
+                ));
+                named(button, &format!("Space: {}", look.title));
+            }
             head.says.setStringValue(&text(&look.says));
             let bad = look.tint == Tint::Red;
             let color = if bad { NSColor::systemRedColor() } else { NSColor::secondaryLabelColor() };

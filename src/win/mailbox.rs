@@ -12,6 +12,7 @@ use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 use super::wide;
+use crate::model::Going;
 
 /// The names of the two runs' mailboxes.
 pub const TRAY: &str = "thinkpol";
@@ -24,7 +25,8 @@ pub const ICON: u32 = WM_APP + 1;
 const LONGEST: u32 = 16 << 10;
 
 /// What one run of the app tells another. Any program of the member's can
-/// tell the same, so it does no more than a click on a link or the icon.
+/// tell the same, so it does no more than a click on a link or the icon, or
+/// than to show for a moment that the machine goes to another space.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Told {
     Open,
@@ -32,12 +34,14 @@ pub enum Told {
     Link,
     /// The text is what was refused, for the window to show.
     Refused,
+    /// The text is where the machine goes, as [tell_going] puts it; "" for nowhere after all.
+    Goes,
     /// The window's run is up, and takes what is for it.
     Up,
     End,
 }
 
-const ALL: [Told; 5] = [Told::Open, Told::Link, Told::Refused, Told::Up, Told::End];
+const ALL: [Told; 6] = [Told::Open, Told::Link, Told::Refused, Told::Goes, Told::Up, Told::End];
 
 pub struct Reader {
     /// The last is the mailbox of the run that tells it, as a number.
@@ -81,6 +85,28 @@ pub fn window() -> HWND {
 pub fn post(work: impl FnOnce() + Send + 'static) {
     WORK.lock().expect("no work runs under the lock").push_back(Box::new(work));
     unsafe { PostMessageW(window(), RUN, 0, 0) };
+}
+
+/// Tells the app's other run, if it has a mailbox.
+pub fn tell_going(window: Option<HWND>, going: Option<&Going>) {
+    let text = match going {
+        Some(Going::To(id)) => format!("to {id}"),
+        Some(Going::Out(id)) => format!("out {id}"),
+        Some(Going::Joining) => "joining ".into(),
+        None => String::new(),
+    };
+    if let Some(window) = window {
+        tell(window, Told::Goes, &text);
+    }
+}
+
+pub fn told_going(text: &str) -> Option<Going> {
+    match text.split_once(' ')? {
+        ("to", id) => Some(Going::To(id.into())),
+        ("out", id) => Some(Going::Out(id.into())),
+        ("joining", _) => Some(Going::Joining),
+        _ => None,
+    }
 }
 
 /// Another run's mailbox, None without one.

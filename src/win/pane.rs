@@ -11,8 +11,8 @@ use windows_reactor::LocalSender;
 use super::mailbox::{self, Reader, Told};
 use super::window::{Message, Page};
 use super::{Options, install};
-use crate::app::{Desktop, Question};
-use crate::model::{Ask, Look, Motion, Notice};
+use crate::app::{Desktop, Question, Yes};
+use crate::model::{Ask, Going, Look, Motion, Notice};
 
 pub type App = crate::app::App<Pane>;
 
@@ -46,6 +46,7 @@ fn told(told: Told, text: String, _: usize) {
         Told::Open => app().reopen(),
         Told::Link => app().link_opened(text),
         Told::Refused => app().refused(text),
+        Told::Goes => app().other_goes(mailbox::told_going(&text)),
         Told::End => app().desktop.end(),
         Told::Up => {}
     }
@@ -90,7 +91,7 @@ impl Desktop for Pane {
         true
     }
 
-    fn confirm(&self, question: Question, yes: fn(&App)) {
+    fn confirm(&self, question: Question, yes: Yes<Pane>) {
         self.page(Message::Ask(Rc::new(question), yes));
     }
 
@@ -102,6 +103,10 @@ impl Desktop for Pane {
     }
 
     fn tell(&self, _: Notice) {}
+
+    fn goes(&self, going: Option<&Going>) {
+        mailbox::tell_going(mailbox::find(mailbox::TRAY), going);
+    }
 
     fn kill_switch_told() -> Option<SystemTime> {
         super::kill_switch_told()

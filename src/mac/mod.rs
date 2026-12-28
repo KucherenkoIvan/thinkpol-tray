@@ -34,7 +34,7 @@ use objc2_user_notifications::{
 };
 use tokio::runtime::Handle;
 
-use crate::app::{Desktop, Question};
+use crate::app::{Desktop, Question, Yes};
 use crate::model::{Ask, Eye, Look, Motion, Notice, clean};
 use bar::Bar;
 use window::Window;
@@ -167,7 +167,7 @@ impl Desktop for Mac {
         self.window.borrow().is_some()
     }
 
-    fn confirm(&self, question: Question, yes: fn(&App)) {
+    fn confirm(&self, question: Question, yes: Yes<Mac>) {
         let application = NSApplication::sharedApplication(self.mtm);
         if application.modalWindow().is_some() {
             return;

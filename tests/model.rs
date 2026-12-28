@@ -6,10 +6,12 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use thinkpol_tray::{menu, model, service};
 
 use menu::{Command, Item, items};
-use model::{Answer, Ask, Controls, Eye, Link, Look, Model, Motion, Notice, Page, Tint, clean, machine_name, motion};
+use model::{
+    Answer, Ask, Controls, Eye, Going, Link, Look, Model, Motion, Notice, Page, Tint, clean, machine_name, motion,
+};
 use service::api::{self, ConnectionState, HealthLevel, JoinState, Mode, Status, TransportChoice};
 use service::{Action, Failure};
-use standin::scenes::{SCENES, connected, no_space, scene, silent};
+use standin::scenes::{SCENES, connected, id, no_space, scene, silent};
 
 /// Seconds after some moment.
 fn at(seconds: u64) -> SystemTime {
@@ -64,6 +66,11 @@ fn every_scene_has_its_eye() {
         ("no exit in use", Open, Plain),
         ("retrying", Alarm, Red),
         ("removed", Shut, Plain),
+        ("at rest", Open, Plain),
+        ("two spaces", Open, Plain),
+        ("spaces alike", Open, Plain),
+        ("between spaces", Shut, Plain),
+        ("joining another", Wait, Plain),
         ("server", Open, Plain),
     ];
     // The one left out isn't a status.
@@ -246,6 +253,9 @@ fn links_show_how_they_do_only_while_connected() {
     assert_eq!(links(&status), [Link::Up("reality".into()), Link::Down]);
     status.connection = ConnectionState::Stopped.into();
     assert_eq!(links(&status), [Link::Off, Link::Off]);
+    // One that is suspended is well.
+    let resting = Link::Up("at rest".into());
+    assert_eq!(links(&scene("at rest").unwrap().status), [resting.clone(), resting]);
 }
 
 #[test]
@@ -594,17 +604,265 @@ fn a_joining_given_up_elsewhere_is_forgotten() {
     assert!(model.follow_join());
 }
 
+/// Connected at home, and in the office too, which is in mode LAN.
+fn two_spaces() -> Status {
+    scene("two spaces").unwrap().status
+}
+
+/// The same, after it went to the office.
+fn in_the_office() -> Status {
+    let mut status = Status { space_id: id("0b"), space_name: "office".into(), mode: Mode::Lan.into(), ..two_spaces() };
+    status.spaces.iter_mut().for_each(|s| s.active = !s.active);
+    status
+}
+
+fn to(space: &str) -> Going {
+    Going::To(id(space))
+}
+
+fn eye_and_words(model: &Model) -> (Eye, Tint, String, String) {
+    let look = model.look();
+    (look.eye, look.tint, look.title, look.says)
+}
+
 #[test]
-fn a_machine_in_a_space_refuses_a_link() {
-    // Whether the link or the status comes first.
-    let mut open = hearing(&connected());
-    open.link_opened("thinkpol://join/x".into());
-    let mut opened_by_it = Model::new(None);
-    opened_by_it.link_opened("thinkpol://join/x".into());
-    opened_by_it.heard(Ok(connected()), at(0));
-    for model in [open, opened_by_it] {
-        assert_eq!(model.look().failure.as_deref(), Some("Already in a space"));
-        assert_eq!(model.link, None);
+fn on_the_way_to_another_space_the_service_is_not_missed() {
+    let mut model = hearing(&two_spaces());
+    assert!(model.go(to("0b"), None));
+    let going = (Eye::Busy, Tint::Plain, "office".to_owned(), "Switching…".to_owned());
+    // The old space's last words, before and after the service took the call, and its end.
+    for (second, answer) in [
+        (1, Ok(two_spaces())),
+        (2, Err(Failure::Stopped)),
+        (3, Ok(two_spaces())),
+        (4, Err(Failure::NotAnswering)),
+        (5, Err(Failure::Stopped)),
+    ] {
+        assert!(!model.heard(answer, at(second)), "nobody has to start it");
+        assert_eq!((eye_and_words(&model), model.notices(at(second))), (going.clone(), vec![]));
+        assert!(!model.go(to("0a"), None), "one at a time");
+        if second == 2 {
+            model.went(at(second));
+        }
+    }
+    model.heard(Ok(in_the_office()), at(6));
+    assert_eq!(eye_and_words(&model), (Eye::Open, Tint::Plain, "office".into(), "LAN".into()));
+    assert_eq!((model.look().failure, model.notices(at(6))), (None, vec![]));
+    assert!(model.go(to("0a"), None));
+}
+
+#[test]
+fn a_space_that_it_doesnt_get_to_is_said() {
+    let late = |answer| {
+        let mut model = hearing(&two_spaces());
+        model.go(to("0b"), None);
+        model.went(at(1));
+        model.heard(Err(Failure::Stopped), at(2));
+        model.heard(answer, at(30));
+        model.look()
+    };
+    assert_eq!(late(Err(Failure::Stopped)).says, "Not running");
+    let back = late(Ok(two_spaces()));
+    assert_eq!((back.title.as_str(), back.failure.as_deref()), ("home", Some("Couldn’t switch to office")));
+    let none = late(Ok(scene("between spaces").unwrap().status));
+    assert_eq!((none.title.as_str(), none.failure.as_deref()), ("In no space", Some("Couldn’t switch to office")));
+}
+
+#[test]
+fn a_refused_switch_leaves_all_as_it_was() {
+    let mut model = hearing(&two_spaces());
+    let before = model.look();
+    model.go(to("0b"), None);
+    model.stays();
+    assert_eq!(model.look(), before);
+    // Nor does it go where it is, or where it has no space.
+    assert!(!model.go(to("0a"), None) && !model.go(to("0c"), None));
+    assert_eq!(model.look(), before);
+}
+
+#[test]
+fn a_click_from_before_the_switch_is_over_with_it() {
+    let mut model = hearing(&two_spaces());
+    let id = model.begin(Action::Connect);
+    model.go(to("0b"), None);
+    assert!(!model.done(id, Err(Failure::Stopped), at(1)));
+    assert_eq!(model.look().failure, None);
+    model.heard(Ok(in_the_office()), at(2));
+    assert_eq!(controls(&model.look()).space, "office");
+}
+
+#[test]
+fn another_space_has_its_own_time_to_answer() {
+    let (mut home, mut office) = (two_spaces(), in_the_office());
+    silent(&mut home);
+    silent(&mut office);
+    let mut model = hearing(&home);
+    assert_eq!(model.notices(at(0)), []);
+    model.go(to("0b"), None);
+    model.went(at(50));
+    for (second, eye, told) in [
+        (52, Eye::Busy, vec![]),
+        (63, Eye::Alarm, vec![]),
+        (111, Eye::Alarm, vec![]),
+        (112, Eye::Alarm, vec![Notice::NoServer]),
+    ] {
+        model.heard(Ok(office.clone()), at(second));
+        assert_eq!((model.look().eye, model.notices(at(second))), (eye, told), "{second}");
+    }
+}
+
+/// On Windows the icon and the window are two runs of the app, and one has the click.
+#[test]
+fn a_switch_that_another_run_began_ends_by_itself() {
+    let mut model = hearing(&two_spaces());
+    assert!(model.go(to("0b"), Some(at(1))));
+    assert_eq!(model.look().says, "Switching…");
+    // The old space may take its time to stop, and the new one has its own from there.
+    model.heard(Ok(two_spaces()), at(50));
+    model.heard(Err(Failure::Stopped), at(55));
+    model.heard(Err(Failure::Stopped), at(70));
+    assert_eq!(model.look().says, "Switching…");
+    model.heard(Err(Failure::Stopped), at(76));
+    assert_eq!(model.look().says, "Not running");
+
+    // One that never went.
+    let mut model = hearing(&two_spaces());
+    assert!(model.go(to("0b"), Some(at(1))));
+    model.heard(Ok(two_spaces()), at(62));
+    assert_eq!((model.look().title, model.look().failure), ("home".into(), Some("Couldn’t switch to office".into())));
+
+    // The other run was there first and went back, which this one saw nothing of.
+    assert!(model.go(to("0b"), Some(at(63))));
+    model.stays();
+    assert!(model.go(to("0a"), Some(at(64))));
+    assert!(!model.heard(Err(Failure::Stopped), at(64)));
+    assert_eq!((model.look().title.as_str(), model.look().says.as_str()), ("home", "Switching…"));
+    model.heard(Ok(two_spaces()), at(65));
+    assert_eq!(eye_and_words(&model), eye_and_words(&hearing(&two_spaces())));
+
+    // The eye is orange all the while that the kill switch is off.
+    let mut off = two_spaces();
+    off.kill_switch.as_mut().unwrap().on = false;
+    let mut model = hearing(&off);
+    assert!(model.go(to("0b"), None));
+    assert_eq!((model.look().eye, model.look().tint), (Eye::Busy, Tint::Orange));
+}
+
+#[test]
+fn the_spaces_are_listed_where_there_is_another_to_go_to() {
+    let names = |name: &str| {
+        let look = look(&scene(name).unwrap().status);
+        look.spaces.into_iter().map(|s| (s.name, s.says, s.active)).collect::<Vec<_>>()
+    };
+    let row = |name: &str, says, active| (name.to_owned(), says, active);
+    assert_eq!(names("connected"), []);
+    assert_eq!(names("no space"), []);
+    assert_eq!(names("two spaces"), [row("home", "Tunnel", true), row("office", "LAN", false)]);
+    for name in ["between spaces", "joining another"] {
+        assert_eq!(names(name), [row("home", "Tunnel", false), row("office", "LAN", false)]);
+    }
+    // The menu has them, and they are activated by their ids.
+    let menu = items(&look(&two_spaces()));
+    let ticks = menu.iter().filter_map(|item| match item {
+        Item::Pick { on, enabled: true, command: Command::Activate(id), .. } => Some((id.clone(), *on)),
+        _ => None,
+    });
+    assert_eq!(ticks.collect::<Vec<_>>(), [(id("0a"), true), (id("0b"), false)]);
+}
+
+#[test]
+fn spaces_that_are_called_alike_are_told_apart() {
+    let mut status = scene("spaces alike").unwrap().status;
+    // A character that nobody sees doesn't make it another name.
+    status.spaces.iter_mut().filter(|s| s.active).for_each(|s| s.name = "home\u{200b}".into());
+    let model = hearing(&status);
+    let look = model.look();
+    let names: Vec<_> = look.spaces.iter().map(|s| clean(&s.name)).collect();
+    for (i, name) in names.iter().enumerate() {
+        assert!(!name.is_empty() && !names[..i].contains(name), "{names:?}");
+        assert_eq!(model.leave_question(&look.spaces[i].id).unwrap().0, format!("Leave {name}?"));
+    }
+    assert_eq!(names, ["Space 0c5e5e5e", "Space 0d5e5e5e", "home (0a5e5e5e)", "home (0b5e5e5e)"]);
+    let active = look.spaces.iter().find(|s| s.active).unwrap();
+    assert_eq!(
+        (&look.title, &controls(&look).space, &controls(&look).space_id),
+        (&active.name, &active.name, &active.id)
+    );
+    // One that can't be read can only be left.
+    let unreadable = look.spaces.iter().find(|s| s.unreadable).unwrap();
+    assert_eq!(unreadable.says, "Can’t be read");
+    for item in items(&look).into_iter().chain(menu::spaces(&look)) {
+        if let Item::Pick { enabled, command, .. } = item {
+            assert_eq!(enabled, command != Command::Activate(unreadable.id.clone()));
+        }
+    }
+}
+
+#[test]
+fn a_link_opened_in_a_space_waits_for_the_member() {
+    let link = "thinkpol://join/x";
+    let mut model = hearing(&two_spaces());
+    let before = model.look();
+    model.link_opened(link.into());
+    let look = model.look();
+    assert_eq!(look.in_window().page, Page::Join { has_link: true });
+    // Neither the icon nor its menu is another for it.
+    assert_eq!((look.eye, look.tint, items(&look)), (before.eye, before.tint, items(&before)));
+    // What the space has to say isn't the form's.
+    assert_eq!((look.in_window().says.as_str(), look.in_window().spaces), ("", vec![]));
+    model.failed(&Failure::refused("already_in_space"));
+    assert_eq!(model.look().in_window().failure.as_deref(), Some("Already in a space"));
+    assert_eq!(model.look().in_window().page, Page::Join { has_link: true });
+    model.window_closed();
+    assert_eq!(model.look(), before);
+
+    // Whichever comes first, the link or the status; and gone to another space instead.
+    let mut model = Model::new(None);
+    model.link_opened(link.into());
+    model.heard(Ok(two_spaces()), at(0));
+    assert_eq!(model.look().in_window().page, Page::Join { has_link: true });
+    model.go(to("0b"), None);
+    model.heard(Ok(in_the_office()), at(1));
+    assert_eq!(controls(&model.look().in_window()).space, "office");
+}
+
+#[test]
+fn a_joining_from_inside_a_space_is_no_failure() {
+    let joining = scene("joining another").unwrap().status;
+    let mut model = hearing(&two_spaces());
+    model.link_opened("thinkpol://join/x".into());
+    assert!(model.go(Going::Joining, None));
+    assert_eq!(model.look().in_window().page, Page::Join { has_link: true }, "it may be refused yet");
+    model.heard(Err(Failure::Stopped), at(1));
+    model.went(at(1));
+    assert_eq!(model.look().title, "Reaching the server…");
+    model.joining(progress(JoinState::Waiting));
+    // The space's last status isn't the joining's end.
+    for answer in [Ok(two_spaces()), Err(Failure::Stopped), Ok(joining.clone())] {
+        model.heard(answer, at(2));
+        assert_eq!((model.look().eye, model.look().says.as_str()), (Eye::Wait, "417 702"));
+        assert_eq!(model.notices(at(2)), []);
+    }
+    assert!(model.follow_join());
+    assert_eq!(model.look().kill_switch, Some(true));
+
+    // Back home, which gives it up without a word.
+    assert!(model.go(to("0a"), None));
+    assert_eq!(model.join_moved(progress(JoinState::Ended)), None);
+    model.join_unfollowed();
+    model.went(at(3));
+    model.heard(Ok(two_spaces()), at(4));
+    assert_eq!(eye_and_words(&model), eye_and_words(&hearing(&two_spaces())));
+    assert!(!model.follow_join());
+
+    // One that doesn't come back after the approval is down for good.
+    let mut model = hearing(&no_space());
+    model.joining(progress(JoinState::Approved));
+    model.heard(Err(Failure::Stopped), at(1));
+    assert_eq!(model.look().title, "Approved");
+    for second in [60, 62] {
+        model.heard(Err(Failure::Stopped), at(second));
+        assert_eq!(model.look().says, "Not running");
     }
 }
 
@@ -614,12 +872,13 @@ fn quitting_asks_by_what_it_ends() {
     let on = question(&connected()).unwrap();
     assert!(on.contains("kill switch"));
     let lan = Status { mode: Mode::Lan.into(), ..connected() };
-    let other = question(&lan).unwrap();
-    assert!(!other.contains("kill switch"));
+    let lan = question(&lan).unwrap();
+    assert!(lan.contains("kill switch") && !lan.contains("internet"), "it goes direct already");
     let mut off = connected();
     off.kill_switch.as_mut().unwrap().on = false;
-    assert_eq!(question(&off), Some(other));
+    assert!(!question(&off).unwrap().contains("kill switch"));
     assert_eq!(question(&no_space()), None);
+    assert_eq!(question(&scene("between spaces").unwrap().status), Some(on));
     assert!(hearing(&no_space()).can_quit_service());
     let mut hung = hearing(&connected());
     hung.heard(Err(Failure::NotAnswering), at(1));
@@ -645,35 +904,46 @@ fn a_refused_quit_says_what_is_still_there() {
 
 #[test]
 fn leaving_asks_by_what_it_takes() {
-    let question = |status: &Status| hearing(status).leave_question();
+    let question = |status: &Status| hearing(status).leave_question(&id("0a"));
     let (title, on) = question(&connected()).unwrap();
     assert_eq!(title, "Leave home?");
     assert!(on.contains("kill switch") && clean(&on) == on);
-    let (_, lan) = question(&Status { mode: Mode::Lan.into(), ..connected() }).unwrap();
-    assert!(!lan.contains("kill switch"));
+    let lan = question(&Status { mode: Mode::Lan.into(), ..connected() });
+    assert_eq!(lan.unwrap().1, on, "it is the machine's, so off in the other spaces too");
     let mut unnamed = connected();
     unnamed.kill_switch.as_mut().unwrap().on = false;
     unnamed.space_name.clear();
-    assert_eq!(question(&unnamed), Some(("Leave the space?".into(), lan)));
+    let (title, off) = question(&unnamed).unwrap();
+    assert!(title == "Leave the space?" && !off.contains("kill switch"));
     // Once the admin has removed the machine there is still something to leave.
     assert!(question(&scene("removed").unwrap().status).is_some());
-    assert_eq!((question(&no_space()), Model::new(None).leave_question()), (None, None));
+    assert_eq!((question(&no_space()), Model::new(None).leave_question(&id("0a"))), (None, None));
+    // Another space than the active one takes nothing with it, in none either.
+    let model = hearing(&two_spaces());
+    assert_eq!(model.leave_question(&id("0b")), Some(("Leave office?".into(), off.clone())));
+    assert_eq!(model.leave_question(&id("0c")), None);
+    assert_eq!(question(&scene("between spaces").unwrap().status), Some(("Leave home?".into(), off)));
 }
 
 #[test]
 fn after_leaving_the_window_asks_for_a_link() {
-    let mut model = hearing(&connected());
-    model.left(at(1));
-    for second in [1, 3] {
-        assert!(!model.heard(Err(Failure::Stopped), at(second)), "the service comes back by itself");
+    let left = || {
+        let mut model = hearing(&connected());
+        assert!(!model.go(Going::Out(id("0b")), None), "it is in another one");
+        assert!(model.go(Going::Out(id("0a")), None));
+        model.went(at(1));
+        model
+    };
+    let mut model = left();
+    for (second, answer) in [(1, Ok(connected())), (2, Err(Failure::Stopped)), (3, Err(Failure::Stopped))] {
+        assert!(!model.heard(answer, at(second)), "the service comes back by itself");
         assert_eq!((model.look().eye, model.look().page), (Eye::Busy, Page::Nothing));
     }
     model.heard(Ok(no_space()), at(5));
     assert_eq!(model.look().page, Page::Join { has_link: false });
 
     // One that doesn't come back is said to be down.
-    let mut model = hearing(&connected());
-    model.left(at(1));
+    let mut model = left();
     model.heard(Err(Failure::Stopped), at(60));
     assert_eq!(model.look().says, "Not running");
 }
@@ -736,6 +1006,7 @@ fn the_menu_leaves_out_what_lan_doesnt_use() {
     wanted.push(act(Action::ConnectOnBoot(false)));
     wanted.extend(ends.clone());
     assert_eq!(commands(&connected()), wanted);
+    assert_eq!(commands(&two_spaces())[2..], wanted);
     let lan = Status { mode: Mode::Lan.into(), ..connected() };
     let wanted: Vec<_> = [act(Action::Disconnect), act(Action::ConnectOnBoot(false))].into_iter().chain(ends).collect();
     assert_eq!(commands(&lan), wanted);
