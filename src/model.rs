@@ -14,7 +14,8 @@ use crate::service::{Action, Failure};
 const FIRST_ANSWER: Duration = Duration::from_secs(10);
 /// A kill switch on but not in place, which a retry may mend.
 const NOT_IN_PLACE_FOR: Duration = Duration::from_secs(10);
-/// From the end of a joining to the service's next start, as a member's.
+/// From the end of a joining, or of the member's time in the space, to the
+/// service's next start.
 const BETWEEN_STARTS: Duration = Duration::from_secs(20);
 const NO_SERVER_FOR: Duration = Duration::from_secs(60);
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
@@ -85,6 +86,8 @@ pub enum Page {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Controls {
+    /// As a sentence has it: its name, if it has one.
+    pub space: String,
     /// Meant to be up, whether or not it is.
     pub on: bool,
     pub lan: bool,
@@ -201,7 +204,7 @@ pub struct Model {
     pub link: Option<String>,
     join: Option<JoinProgress>,
     join_watched: bool,
-    /// When the service ended to come back in the space.
+    /// When the service ended to come back in the space, or out of it.
     away_since: Option<SystemTime>,
 
     up_since: Option<SystemTime>,
@@ -275,7 +278,7 @@ impl Model {
                 (self.starting, self.service) = (true, Service::Looking);
                 return true;
             }
-            Err(Failure::Stopped) if self.starts_in_the_space(now) => {}
+            Err(Failure::Stopped) if self.comes_back(now) => {}
             // Why it doesn't start says more than that it is down.
             Err(Failure::Stopped)
                 if self.starting
@@ -285,9 +288,17 @@ impl Model {
         false
     }
 
-    fn starts_in_the_space(&mut self, now: SystemTime) -> bool {
+    fn comes_back(&mut self, now: SystemTime) -> bool {
         let joined = |j: &JoinProgress| matches!(j.state(), JoinState::Approved | JoinState::Joined);
-        self.join.as_ref().is_some_and(joined) && !lasted(*self.away_since.get_or_insert(now), now, BETWEEN_STARTS)
+        if self.join.as_ref().is_some_and(joined) {
+            self.away_since.get_or_insert(now);
+        }
+        self.away_since.is_some_and(|since| !lasted(since, now, BETWEEN_STARTS))
+    }
+
+    /// The machine is out of the space, and the service about to say so.
+    pub fn left(&mut self, now: SystemTime) {
+        (self.service, self.away_since) = (Service::Looking, Some(now));
     }
 
     /// The end of the start that heard asked for.
@@ -331,7 +342,8 @@ impl Model {
         }
     }
 
-    pub fn quit_failed(&mut self, failure: &Failure) {
+    /// Quitting or leaving didn't work, which begins the same.
+    pub fn end_failed(&mut self, what: &str, failure: &Failure) {
         let code = if let Failure::Refused(code, _) = failure { Some(code.as_str()) } else { None };
         let why = match code {
             // As a problem this code says the opposite.
@@ -339,7 +351,7 @@ impl Model {
             Some("host_not_restored") => "disconnected, but not all put back".into(),
             _ => failure_text(failure),
         };
-        self.failure = Some(format!("Couldn’t quit: {why}"));
+        self.failure = Some(format!("Couldn’t {what}: {why}"));
     }
 
     /// What was only for the window goes with it.
@@ -450,6 +462,17 @@ impl Model {
         } else {
             "This Mac disconnects from the space."
         })
+    }
+
+    /// What leaving is asked with, and what it does; None in no space.
+    pub fn leave_question(&self) -> Option<(String, &'static str)> {
+        let status = self.status().filter(|s| in_space(s))?;
+        let does = if kill_switch(status).on && !is_lan(status) {
+            "This Mac forgets its keys, and the kill switch goes off. Coming back takes a new join link."
+        } else {
+            "This Mac forgets its keys. Coming back takes a new join link."
+        };
+        Some((format!("Leave {}?", space(status)), does))
     }
 
     /// Whether there is a service that Quit ends.
@@ -574,6 +597,7 @@ impl Model {
     fn controls(&self, status: &Status, lan: bool, shows_links: bool) -> Controls {
         let kill_switch = kill_switch(status);
         let mut controls = Controls {
+            space: space(status),
             on: status.connection() != ConnectionState::Stopped,
             lan,
             exits: status.exits.iter().map(|e| e.name.clone()).collect(),
@@ -682,6 +706,10 @@ fn in_space(status: &Status) -> bool {
         && !has_problem(status, "joining")
 }
 
+fn space(status: &Status) -> String {
+    if status.space_name.is_empty() { "the space".into() } else { status.space_name.clone() }
+}
+
 fn is_lan(status: &Status) -> bool {
     status.mode() == Mode::Lan
 }
@@ -760,6 +788,7 @@ fn words(name: &str, detail: &str) -> String {
         "entries_skipped" => "Some of the space can’t be used",
         "exit_node_no_handshake" => "The exit node doesn’t answer",
         "fallback_only" => "Only for when the others fail",
+        "files_elsewhere" => "Started with other files",
         "ipv6_guard_not_enforced" | "ipv6_guard_unsupported" => "IPv6 may go around the tunnel",
         "kill_switch_not_enforced" if detail == "remove_failed" => "Kill switch still in place",
         "kill_switch_not_enforced" => "Kill switch not in place",

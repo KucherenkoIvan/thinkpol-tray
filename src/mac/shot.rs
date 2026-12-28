@@ -1,5 +1,5 @@
 //! Pictures of the app for its maker, light and dark, drawn from inside it:
-//! `--shot PATH OF`, where OF is "window", "addresses", "quit" or a link; or
+//! `--shot PATH OF`, where OF is "window", "addresses", "quit", "leave" or a link; or
 //! "closed", which draws nothing and leaves the app running without its window.
 //! Debug builds only.
 
@@ -18,7 +18,7 @@ use objc2_app_kit::{
 use objc2_foundation::{NSDate, NSDictionary, NSPoint, NSRect, NSRunLoop, NSSize, NSString};
 
 use super::bar::Bar;
-use super::{App, quit_alert};
+use super::{App, leave_alert, quit_alert};
 
 pub struct Shot {
     pub path: PathBuf,
@@ -70,10 +70,13 @@ impl Shot {
             let name = unsafe { if dark { NSAppearanceNameDarkAqua } else { NSAppearanceNameAqua } };
             let look = NSAppearance::appearanceNamed(name).expect("the system's own");
             NSApplication::sharedApplication(app.mtm()).setAppearance(Some(&look));
-            let alert = (self.of == "quit").then(|| {
-                let question = app.ivars().model.borrow().quit_question().unwrap_or("(asks nothing)");
-                quit_alert(question, app.mtm())
-            });
+            let model = app.ivars().model.borrow();
+            let alert = match self.of.as_str() {
+                "quit" => Some(quit_alert(model.quit_question().unwrap_or("(asks nothing)"), app.mtm())),
+                "leave" => Some(leave_alert(&model.leave_question().expect("in a space"), app.mtm())),
+                _ => None,
+            };
+            drop(model);
             let window = match &alert {
                 Some(alert) => {
                     alert.layout();

@@ -37,6 +37,7 @@ pub enum Command {
     Window,
     Allow,
     StopJoin,
+    Leave,
     Quit,
 }
 

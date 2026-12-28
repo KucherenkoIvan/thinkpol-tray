@@ -39,7 +39,7 @@ pub struct State {
     pub closed: bool,
     /// How long connecting takes.
     pub connects_in: Duration,
-    /// Quit was called: the service is gone once its answer is out.
+    /// Quit or Leave was called: the service is gone once its answer is out.
     pub ended: bool,
 }
 
@@ -58,7 +58,7 @@ impl StandIn {
         result
     }
 
-    /// Serves until the returned task is aborted, or a Quit.
+    /// Serves until the returned task is aborted, or a Quit or a Leave.
     pub fn serve(&self, socket: &Path) -> JoinHandle<()> {
         let _ = std::fs::remove_file(socket);
         let listener = UnixListener::bind(socket).expect("the socket's folder is there");
@@ -186,7 +186,7 @@ impl State {
                 let last = progress.as_ref().is_none_or(|p| p.state() as i32 >= JoinState::Joined as i32);
                 (api::WatchJoinResponse { progress }.encode_to_vec(), last)
             }
-            "Quit" | "StopJoin" => (vec![], true),
+            "Quit" | "Leave" | "StopJoin" => (vec![], true),
             _ => (api::GetStatusResponse { status: Some(self.status.clone()) }.encode_to_vec(), true),
         }
     }
@@ -270,6 +270,7 @@ impl State {
                 (String::new(), Box::new(stop))
             }
             "Quit" => (String::new(), Box::new(|s| s.ended = true)),
+            "Leave" => (String::new(), Box::new(|s| (s.status, s.ended) = (scenes::no_space(), true))),
             _ => return Some("unimplemented".into()),
         };
         self.calls.push(format!("{method} {call}").trim_end().to_owned());

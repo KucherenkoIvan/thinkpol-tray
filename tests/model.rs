@@ -600,7 +600,7 @@ fn quitting_asks_by_what_it_ends() {
 fn a_refused_quit_says_what_is_still_there() {
     let says = |failure| {
         let mut model = hearing(&connected());
-        model.quit_failed(&failure);
+        model.end_failed("quit", &failure);
         model.look().failure.unwrap()
     };
     let still_on = refused("kill_switch_not_enforced", "reason", "remove_failed");
@@ -608,6 +608,41 @@ fn a_refused_quit_says_what_is_still_there() {
     let left = refused("host_not_restored", "left", "routes, dns");
     assert_eq!(says(left), "Couldn’t quit: disconnected, but not all put back");
     assert_eq!(says(Failure::refused("not_running")), "Couldn’t quit: Not running");
+}
+
+#[test]
+fn leaving_asks_by_what_it_takes() {
+    let question = |status: &Status| hearing(status).leave_question();
+    let (title, on) = question(&connected()).unwrap();
+    assert_eq!(title, "Leave home?");
+    assert!(on.contains("kill switch") && clean(on) == on);
+    let (_, lan) = question(&Status { mode: Mode::Lan.into(), ..connected() }).unwrap();
+    assert!(!lan.contains("kill switch"));
+    let mut unnamed = connected();
+    unnamed.kill_switch.as_mut().unwrap().on = false;
+    unnamed.space_name.clear();
+    assert_eq!(question(&unnamed), Some(("Leave the space?".into(), lan)));
+    // Once the admin has removed the machine there is still something to leave.
+    assert!(question(&scene("removed").unwrap().status).is_some());
+    assert_eq!((question(&no_space()), Model::new(None).leave_question()), (None, None));
+}
+
+#[test]
+fn after_leaving_the_window_asks_for_a_link() {
+    let mut model = hearing(&connected());
+    model.left(at(1));
+    for second in [1, 3] {
+        assert!(!model.heard(Err(Failure::Stopped), at(second)), "the service comes back by itself");
+        assert_eq!((model.look().eye, model.look().page), (Eye::Busy, Page::Nothing));
+    }
+    model.heard(Ok(no_space()), at(5));
+    assert_eq!(model.look().page, Page::Join { has_link: false });
+
+    // One that doesn't come back is said to be down.
+    let mut model = hearing(&connected());
+    model.left(at(1));
+    model.heard(Err(Failure::Stopped), at(60));
+    assert_eq!(model.look().says, "Not running");
 }
 
 #[test]

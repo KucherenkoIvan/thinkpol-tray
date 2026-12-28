@@ -4,13 +4,13 @@
 use std::cell::{Cell, RefCell};
 
 use objc2::rc::Retained;
-use objc2::runtime::{AnyObject, ProtocolObject};
+use objc2::runtime::{AnyObject, ProtocolObject, Sel};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSAppearanceCustomization, NSApplication, NSButton, NSClickGestureRecognizer, NSColor, NSControlSize,
-    NSControlStateValueOn, NSFont, NSFontWeightRegular, NSFontWeightSemibold, NSPopUpButton, NSSegmentSwitchTracking,
-    NSSegmentedControl, NSStackView, NSSwitch, NSTextAlignment, NSTextField, NSUserInterfaceLayoutOrientation, NSView,
-    NSWindow, NSWindowButton, NSWindowDelegate, NSWindowStyleMask,
+    NSControlStateValueOn, NSFont, NSFontWeightRegular, NSFontWeightSemibold, NSLineBreakMode, NSPopUpButton,
+    NSSegmentSwitchTracking, NSSegmentedControl, NSStackView, NSSwitch, NSTextAlignment, NSTextField,
+    NSUserInterfaceLayoutOrientation, NSView, NSWindow, NSWindowButton, NSWindowDelegate, NSWindowStyleMask,
 };
 use objc2_core_foundation::CGPoint;
 use objc2_foundation::{
@@ -156,6 +156,7 @@ struct SpaceViews {
     kill_switch: Retained<NSSwitch>,
     allow_local_network: Retained<NSSwitch>,
     connect_on_boot: Retained<NSSwitch>,
+    leave: Retained<NSButton>,
     /// The names of what doesn't apply in the mode LAN.
     tunnel_only: Vec<Retained<NSTextField>>,
 }
@@ -349,6 +350,11 @@ define_class!(
             app().command(Command::Allow);
         }
 
+        #[unsafe(method(leave:))]
+        fn leave(&self, _: &AnyObject) {
+            app().command(Command::Leave);
+        }
+
         #[unsafe(method(stopJoining:))]
         fn stop_joining(&self, _: &AnyObject) {
             app().command(Command::StopJoin);
@@ -538,14 +544,7 @@ impl Window {
 
         self.add_title("Split tunnel");
         let address_row = tunnel_row("Addresses", &addresses);
-        let click = unsafe {
-            NSClickGestureRecognizer::initWithTarget_action(
-                NSClickGestureRecognizer::alloc(mtm),
-                Some(self),
-                Some(sel!(openAddresses:)),
-            )
-        };
-        address_row.addGestureRecognizer(&click);
+        self.click_anywhere(&address_row, sel!(openAddresses:));
         self.add_group(&[
             tunnel_row("Through the tunnel", &split_tunnel),
             not_yet("Apps"),
@@ -584,6 +583,15 @@ impl Window {
             tunnel_row("Allow local network", &allow_local_network),
             row(&label("Connect at start", mtm), &[&connect_on_boot], mtm),
         ]);
+
+        let leave = button("", self, sel!(leave:), mtm);
+        leave.setBordered(false);
+        leave.setAlignment(NSTextAlignment::Left);
+        leave.setContentTintColor(Some(&NSColor::labelColor()));
+        leave.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
+        let leave_row = row(&leave, &[], mtm);
+        self.click_anywhere(&leave_row, sel!(leave:));
+        self.add_group(&[leave_row]);
         SpaceViews {
             on,
             mode,
@@ -595,6 +603,7 @@ impl Window {
             kill_switch,
             allow_local_network,
             connect_on_boot,
+            leave,
             tunnel_only,
         }
     }
@@ -814,6 +823,13 @@ impl Window {
         fill_width(&self.ivars().column, &foot, 0.0);
     }
 
+    /// The row does what the button in it does.
+    fn click_anywhere(&self, row: &NSView, action: Sel) {
+        let click = NSClickGestureRecognizer::alloc(self.mtm());
+        let click = unsafe { NSClickGestureRecognizer::initWithTarget_action(click, Some(self), Some(action)) };
+        row.addGestureRecognizer(&click);
+    }
+
     fn switch(&self, tag: isize, name: &str, size: NSControlSize) -> Retained<NSSwitch> {
         let switch = NSSwitch::new(self.mtm());
         switch.setControlSize(size);
@@ -912,5 +928,6 @@ fn update_space(views: &SpaceViews, controls: &Controls) {
     set(&views.allow_local_network, controls.allow_local_network && tunnel);
     views.allow_local_network.setEnabled(tunnel);
     set(&views.connect_on_boot, controls.connect_on_boot);
+    views.leave.setTitle(&text(&format!("Leave {}…", controls.space)));
     views.tunnel_only.iter().for_each(|name| grey(name, !tunnel));
 }

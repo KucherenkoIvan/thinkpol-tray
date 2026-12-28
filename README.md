@@ -20,10 +20,10 @@ The stand-in serves the same calls and changes nothing on the machine:
 
 Without a right scene it lists them; a line on its input changes to another. Give the app both sockets, or it uses the real service. Not run from its bundle, the app prints its notifications.
 
-A debug build also draws itself, light and dark, into PNG files: `--shot PATH window` (or `addresses`, `quit`, a join link).
+A debug build also draws itself, light and dark, into PNG files: `--shot PATH window` (or `addresses`, `quit`, `leave`, a join link).
 
 ## The code
 
 - `src/service.rs`, `src/model.rs`, `src/menu.rs`: the calls, what the app shows for what the service answers, and the menu's contents. Nothing in them is the Mac's.
 - `src/mac/`: AppKit, through [objc2](https://github.com/madsmtm/objc2).
-- `proto/localapi.proto` is thinkpol-vpn's `proto/thinkpol/localapi/v1/localapi.proto` as of its commit 8dd6b44d.
+- `proto/localapi.proto` is thinkpol-vpn's `proto/thinkpol/localapi/v1/localapi.proto` as of its commit 3006029a.
