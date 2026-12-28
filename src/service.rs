@@ -23,6 +23,8 @@ use api::{AddressRule, JoinProgress, Mode, Status};
 
 const OPEN_TIMEOUT: Duration = Duration::from_secs(5);
 pub const ACTION_TIMEOUT: Duration = Duration::from_secs(60);
+/// The service itself takes 10 s at most.
+const REFRESH_TIMEOUT: Duration = Duration::from_secs(12);
 const RETRY_AFTER: Duration = Duration::from_secs(1);
 /// The service's own way up, from the start socket's answer to its first call.
 const START_TIMEOUT: Duration = Duration::from_secs(20);
@@ -130,6 +132,13 @@ pub async fn act(socket: &Path, action: Action) -> Result<Status, Failure> {
         }
         Action::AddressRules(rules) => call!("SetAddressRules", api::SetAddressRulesRequest { rules }),
     }?;
+    Ok(answer.status.unwrap_or_default())
+}
+
+/// Asks how every link is now, and returns once each has answered or failed.
+pub async fn refresh(socket: &Path) -> Result<Status, Failure> {
+    let answer = ask::<api::RefreshResponse>(socket, "Refresh", &api::RefreshRequest {});
+    let answer = timeout(REFRESH_TIMEOUT, answer).await.unwrap_or(Err(Failure::NotAnswering))?;
     Ok(answer.status.unwrap_or_default())
 }
 

@@ -1,5 +1,5 @@
 //! Pictures of the app for its maker, light and dark, drawn from inside it:
-//! `--shot PATH OF`, where OF is "window", "addresses", "quit", "leave", "leave NAME" of
+//! `--shot PATH OF`, where OF is "window", "refresh", "addresses", "quit", "leave", "leave NAME" of
 //! another space, a link or the name of an entry node, for its picker; or "closed", which draws nothing and
 //! leaves the app running without its window. Debug builds only.
 
@@ -71,6 +71,9 @@ impl Shot {
         }
         for items in [crate::menu::items, crate::menu::spaces] {
             app.with_look(items).iter().for_each(|item| println!("{item:?}"));
+        }
+        if self.of == "refresh" {
+            app.refresh();
         }
         for (dark, suffix) in [(false, "light"), (true, "dark")] {
             let name = unsafe { if dark { NSAppearanceNameDarkAqua } else { NSAppearanceNameAqua } };

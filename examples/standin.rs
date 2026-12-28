@@ -35,7 +35,9 @@ fn main() {
     } else {
         &name
     });
-    let service = StandIn::new(state.unwrap_or_else(|| usage()));
+    let mut state = state.unwrap_or_else(|| usage());
+    state.refreshes_in = Duration::from_secs(8); // long enough for a look, or a picture
+    let service = StandIn::new(state);
     println!(
         "the app's: --socket {} --start-socket {}",
         socket.display(),

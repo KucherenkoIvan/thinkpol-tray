@@ -148,6 +148,23 @@ impl<D: Desktop> App<D> {
         });
     }
 
+    /// Asks how every link is now. The status goes on saying what is wrong, so a failure of
+    /// this says nothing.
+    pub fn refresh(&self) {
+        if !self.model.borrow_mut().refresh() {
+            return;
+        }
+        self.render(None);
+        let socket = self.socket.clone();
+        self.call(async move { service::refresh(&socket).await }, |app, result| {
+            app.model.borrow_mut().refreshed();
+            match result {
+                Ok(status) => app.heard(Ok(status)),
+                Err(_) => app.render(None),
+            }
+        });
+    }
+
     /// A refusal is read in the window, wherever the click was, and beside
     /// what the service made of the click all the same.
     fn show_refusal(&self) {
