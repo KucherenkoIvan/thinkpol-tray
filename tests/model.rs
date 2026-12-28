@@ -298,7 +298,7 @@ fn a_pick_for_the_only_server_is_connecting_before_it_is_no_answer() {
 #[test]
 fn a_server_that_is_off_has_no_line() {
     let entry_nodes = controls(&look(&scene("transports picked").unwrap().status)).entry_nodes.clone();
-    assert_eq!(entry_nodes.iter().map(|r| r.choice_says()).collect::<Vec<_>>(), ["udp, reality", "Off"]);
+    assert_eq!(entry_nodes.iter().map(|r| r.choice_says()).collect::<Vec<_>>(), ["udp, quic, reality", "Off"]);
     assert_eq!(entry_nodes[0].link, Link::Up("udp, 14 ms".into()));
     assert_eq!(entry_nodes[1].link, Link::Off);
 }

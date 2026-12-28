@@ -1,7 +1,7 @@
 //! Pictures of the app for its maker, light and dark, drawn from inside it:
-//! `--shot PATH OF`, where OF is "window", "addresses", "quit", "leave" or a link; or
-//! "closed", which draws nothing and leaves the app running without its window.
-//! Debug builds only.
+//! `--shot PATH OF`, where OF is "window", "addresses", "quit", "leave", a link or
+//! the name of an entry node, for its picker; or "closed", which draws nothing and
+//! leaves the app running without its window. Debug builds only.
 
 use std::path::{Path, PathBuf};
 
@@ -13,7 +13,7 @@ use objc2::{AnyThread, ClassType, DefinedClass, MainThreadOnly};
 use objc2_app_kit::{
     NSAppearance, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSApplication, NSBitmapImageFileType,
     NSBitmapImageRep, NSColor, NSCompositingOperation, NSDeviceRGBColorSpace, NSGraphicsContext, NSImage, NSRectFill,
-    NSRectFillUsingOperation, NSView, NSWindow,
+    NSRectFillUsingOperation, NSView, NSWindow, NSWindowStyleMask,
 };
 use objc2_foundation::{NSDate, NSDictionary, NSPoint, NSRect, NSRunLoop, NSSize, NSString};
 
@@ -58,6 +58,9 @@ impl Shot {
             window.open_addresses();
         }
         pause(1800);
+        if let Some(window) = app.ivars().window.borrow().clone() {
+            window.open_picker(&self.of);
+        }
         // Some answers take their time.
         for _ in 0..12 {
             if app.with_look(|look| look.says != "Starting…") {
@@ -90,8 +93,9 @@ impl Shot {
                 self.path.with_file_name(format!("{name}{what}-{suffix}.png"))
             };
             let content = window.contentView().expect("a window has content");
-            // An alert's frame is of glass, which a picture can't show.
-            let frame = if alert.is_some() { None } else { unsafe { content.superview() } };
+            // An alert's frame is of glass, which a picture can't show, and so is a picker's.
+            let glass = alert.is_some() || !window.styleMask().contains(NSWindowStyleMask::Titled);
+            let frame = if glass { None } else { unsafe { content.superview() } };
             let picture = view_picture(&frame.unwrap_or(content));
             look.performAsCurrentDrawingAppearance(&RcBlock::new(|| put_on_ground(&picture)));
             save(&picture, &file(""));

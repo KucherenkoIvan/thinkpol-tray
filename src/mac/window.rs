@@ -21,6 +21,7 @@ use objc2_quartz_core::CATransaction;
 use super::bar::styled;
 use super::controls::*;
 use super::eye::{self, Place};
+use super::picker::{Picker, Row};
 use super::{app, on_main, resolved, text};
 use crate::menu::{ALLOW, Command, SPLIT_TUNNELS};
 use crate::model::{Controls, Device, EntryNode, Eye, Link, Look, Motion, Page, Tint, machine_name};
@@ -33,21 +34,14 @@ const SHEET_WIDTH: f64 = 348.0;
 const RULES: [(AddressAction, &str); 3] =
     [(AddressAction::Direct, "Direct"), (AddressAction::Tunnel, "Tunnel"), (AddressAction::Block, "Blocked")];
 
-/// What a control is for, as its tag. An entry node's or a rule's place is added to
-/// the last two.
+/// What a control is for, as its tag. A rule's place is added to the last.
 const CONNECTED: isize = 1;
 const KILL_SWITCH: isize = 2;
 const ALLOW_LOCAL_NETWORK: isize = 3;
 const CONNECT_AT_START: isize = 4;
 const EXIT: isize = 5;
 const SPLIT_TUNNEL: isize = 6;
-const ENTRY_NODE: isize = 10_000;
 const RULE: isize = 20_000;
-
-/// Where an entry node's menu has what: the button's title, Automatic, a line, the
-/// transports, a line, Off.
-const AUTOMATIC: usize = 1;
-const TRANSPORTS: usize = 3;
 
 define_class!(
     /// The big eye on its tile.
@@ -151,7 +145,7 @@ struct SpaceViews {
     split_tunnel: Retained<NSPopUpButton>,
     addresses: Retained<NSButton>,
     /// Each entry node's line about its link, and its transports.
-    entry_nodes: Vec<(Retained<NSTextField>, Retained<NSPopUpButton>)>,
+    entry_nodes: Vec<(Retained<NSTextField>, Picker)>,
     devices: DeviceRows,
     kill_switch: Retained<NSSwitch>,
     allow_local_network: Retained<NSSwitch>,
@@ -283,6 +277,21 @@ define_class!(
             if let Some(action) = self.picked_action(popup.tag(), index) {
                 app().act(action);
             }
+        }
+
+        #[unsafe(method(openTransports:))]
+        fn open_transports(&self, button: &NSButton) {
+            if let Some(Views { page: PageViews::Space(views), .. }) = &*self.ivars().views.borrow() {
+                views.entry_nodes.iter().filter(|(_, picker)| *picker.button == *button).for_each(|(_, p)| p.open());
+            }
+        }
+
+        #[unsafe(method(transportPicked:))]
+        fn transport_picked(&self, row: &Row) {
+            let Some(action) = self.picked_transport(row) else { return };
+            app().act(action);
+            // The click has turned the row's mark over, even where it picks nothing new.
+            app().with_look(|look| self.show(look, None));
         }
 
         #[unsafe(method(openAddresses:))]
@@ -440,16 +449,18 @@ impl Window {
                 rules.get_mut((tag - RULE) as usize)?.action = RULES.get(index)?.0.into();
                 Some(Action::AddressRules(rules))
             }
-            ENTRY_NODE.. => {
-                let entry_node = controls.entry_nodes.get((tag - ENTRY_NODE) as usize)?;
-                let choice = match entry_node.transports.get(index.wrapping_sub(TRANSPORTS)) {
-                    Some(t) => entry_node.ticked(&t.transport),
-                    None => TransportChoice { off: index != AUTOMATIC, ..Default::default() },
-                };
-                Some(Action::Transports { node_id: entry_node.node_id.clone(), choice })
-            }
             _ => None,
         }
+    }
+
+    /// None for a row of a page that was replaced under the click.
+    fn picked_transport(&self, row: &Row) -> Option<Action> {
+        let (views, controls) = (self.ivars().views.borrow(), self.ivars().controls.borrow());
+        let PageViews::Space(views) = &views.as_ref()?.page else { return None };
+        views.entry_nodes.iter().zip(&controls.as_ref()?.entry_nodes).find_map(|((_, picker), entry_node)| {
+            let choice = picker.picked(row, entry_node)?;
+            Some(Action::Transports { node_id: entry_node.node_id.clone(), choice })
+        })
     }
 
     fn rules(&self) -> Vec<AddressRule> {
@@ -460,6 +471,8 @@ impl Window {
         let mtm = self.mtm();
         let Ivars { window, column, .. } = self.ivars();
         self.end_sheet();
+        // Closes an open picker while its button is still in the window.
+        self.ivars().views.take();
         empty(column);
         let lines = wrapping(mtm);
         let title = match look.page {
@@ -554,19 +567,12 @@ impl Window {
 
         let mut entry_nodes = vec![];
         let mut rows = vec![];
-        for (i, entry_node) in controls.entry_nodes.iter().enumerate() {
+        for entry_node in &controls.entry_nodes {
             let name = if entry_node.name.is_empty() { &entry_node.node_id } else { &entry_node.name };
-            let transports = entry_node.transports.iter().map(|t| (t.transport.as_str(), !t.fallback_only));
-            let first = [("", true), ("Automatic", true)].into_iter();
-            let popup = self.popup(ENTRY_NODE + i as isize, &format!("Transports to {name}"), first);
-            popup.setPullsDown(true);
-            add_line(&popup);
-            add_items(&popup, transports);
-            add_line(&popup);
-            add_items(&popup, [("Off", true)].into_iter());
+            let picker = Picker::new(entry_node, name, self, sel!(openTransports:), sel!(transportPicked:));
             let link = label("", mtm);
-            rows.push(row(&two_lines(&label(name, mtm), &link, mtm), &[&popup], mtm));
-            entry_nodes.push((link, popup));
+            rows.push(row(&two_lines(&label(name, mtm), &link, mtm), &[&picker.button], mtm));
+            entry_nodes.push((link, picker));
         }
         let title = self.add_title("Connections");
         let (frame, group) = self.add_group(&rows);
@@ -863,7 +869,19 @@ impl Window {
     }
 
     #[cfg(debug_assertions)]
+    pub fn open_picker(&self, entry_node: &str) {
+        if let Some(Views { page: PageViews::Space(views), .. }) = &*self.ivars().views.borrow() {
+            views.entry_nodes.iter().filter(|(_, p)| p.name == entry_node).for_each(|(_, picker)| picker.open());
+        }
+    }
+
+    #[cfg(debug_assertions)]
     pub fn on_screen(&self) -> Retained<NSWindow> {
+        if let Some(Views { page: PageViews::Space(views), .. }) = &*self.ivars().views.borrow()
+            && let Some(picker) = views.entry_nodes.iter().find_map(|(_, picker)| picker.on_screen())
+        {
+            return picker;
+        }
         let sheet = self.ivars().sheet.borrow();
         sheet.as_ref().map_or(&self.ivars().window, |sheet| &sheet.window).clone()
     }
@@ -873,20 +891,6 @@ impl Window {
 fn other_exit(controls: &Controls) -> Option<String> {
     let other = if controls.exit.is_empty() { "None" } else { &controls.exit };
     (!controls.exits.contains(&controls.exit)).then(|| other.into())
-}
-
-fn show_choice(popup: &NSPopUpButton, entry_node: &EntryNode) {
-    let TransportChoice { off, order } = &entry_node.choice;
-    if let Some(title) = popup.itemAtIndex(0) {
-        title.setTitle(&text(&entry_node.choice_says()));
-    }
-    tick(popup, AUTOMATIC, !off && order.is_empty(), None);
-    for (i, t) in entry_node.transports.iter().enumerate() {
-        let place = order.iter().position(|name| *name == t.transport);
-        tick(popup, TRANSPORTS + i, place.is_some(), place.map(|place| place + 1));
-    }
-    tick(popup, TRANSPORTS + entry_node.transports.len() + 1, *off, None);
-    popup.synchronizeTitleAndSelectedItem();
 }
 
 fn show_link(line: &NSTextField, dot: &NSColor, says: &str) {
@@ -912,8 +916,8 @@ fn update_space(views: &SpaceViews, controls: &Controls) {
     let font = NSFont::systemFontOfSize(NSFont::systemFontSize());
     views.addresses.setAttributedTitle(&styled(&format!("{count}  ›"), &color, &font));
     views.addresses.setEnabled(tunnel);
-    for ((line, popup), entry_node) in views.entry_nodes.iter().zip(&controls.entry_nodes) {
-        show_choice(popup, entry_node);
+    for ((line, picker), entry_node) in views.entry_nodes.iter().zip(&controls.entry_nodes) {
+        picker.show(entry_node);
         line.setHidden(entry_node.link == Link::Off);
         match &entry_node.link {
             Link::Off => {}
