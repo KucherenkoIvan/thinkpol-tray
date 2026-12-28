@@ -542,7 +542,6 @@ impl Window {
         let spaces = spaces.then(|| {
             let button = self.spaces_button("");
             button.setBordered(false);
-            button.setFont(Some(&NSFont::boldSystemFontOfSize(15.0)));
             button
         });
         let head = Head { tile: Tile::new(mtm), title: label("", mtm), spaces, says: label("", mtm) };
@@ -742,7 +741,7 @@ impl Window {
             head.tile.show(look.eye, motion);
             head.title.setStringValue(&text(&look.title));
             if let Some(button) = &head.spaces {
-                button.setTitle(&text(&look.title));
+                button.setAttributedTitle(&styled(&look.title, &NSColor::labelColor(), &NSFont::boldSystemFontOfSize(15.0)));
                 named(button, &format!("Space: {}", look.title));
             }
             head.says.setStringValue(&text(&look.says));
