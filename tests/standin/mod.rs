@@ -2,6 +2,8 @@
 //! changing nothing but its own state.
 #![allow(dead_code)] // the tests and the example use a part each
 
+#[cfg(windows)]
+mod pipe;
 pub mod scenes;
 
 use std::path::Path;
@@ -10,13 +12,17 @@ use std::time::Duration;
 
 use bytes::{Bytes, BytesMut};
 use prost::Message;
-use tokio::io::AsyncWriteExt;
-use tokio::net::{UnixListener, UnixStream};
+use tokio::io::{AsyncRead, AsyncWrite};
+#[cfg(unix)]
+use tokio::net::UnixListener as Listener;
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
 use crate::service::api::{self, ConnectionState, JoinProgress, JoinState, Mode, Status};
 use crate::service::{ErrorInfo, RpcStatus};
+
+#[cfg(windows)]
+use pipe::Listener;
 
 type Change = Box<dyn FnOnce(&mut State)>;
 
@@ -61,7 +67,8 @@ impl StandIn {
     /// Serves until the returned task is aborted, or a Quit or a Leave.
     pub fn serve(&self, socket: &Path) -> JoinHandle<()> {
         let _ = std::fs::remove_file(socket);
-        let listener = UnixListener::bind(socket).expect("the socket's folder is there");
+        #[allow(unused_mut)]
+        let mut listener = Listener::bind(socket).expect("the socket's folder is there");
         let service = self.clone();
         tokio::spawn(async move {
             // Dropped with this task, and the connections with it.
@@ -78,7 +85,7 @@ impl StandIn {
         })
     }
 
-    async fn connection(self, stream: UnixStream) {
+    async fn connection(self, stream: impl AsyncRead + AsyncWrite + Unpin) {
         let mut calls = tokio::task::JoinSet::new();
         let Ok(mut connection) = h2::server::handshake(stream).await else { return };
         while let Some(Ok((request, respond))) = connection.accept().await {
@@ -162,11 +169,13 @@ fn base64(bytes: &[u8]) -> String {
 }
 
 /// Plays the system's start socket: says `answer` to whoever connects, and
-/// calls `start` when that is "ok".
+/// calls `start` when that is "ok". Windows has its service manager for it.
+#[cfg(unix)]
 pub fn start_socket(socket: &Path, answer: &'static str, start: impl Fn() + Send + 'static) -> JoinHandle<()> {
     let _ = std::fs::remove_file(socket);
-    let listener = UnixListener::bind(socket).expect("the socket's folder is there");
+    let listener = Listener::bind(socket).expect("the socket's folder is there");
     tokio::spawn(async move {
+        use tokio::io::AsyncWriteExt;
         while let Ok((mut stream, _)) = listener.accept().await {
             if answer == "ok" {
                 start();

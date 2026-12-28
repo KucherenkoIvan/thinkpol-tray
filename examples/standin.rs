@@ -1,6 +1,7 @@
 //! Serves the stand-in, to try the app against:
 //!   cargo run --example standin -- /tmp/some-folder/api.sock [SCENE]
-//! The start socket is start.sock beside it. Lines on stdin change it: a
+//! On Windows the socket is a pipe's path, and it takes an administrator.
+//! The start socket is start.sock beside it, but not on Windows. Lines on stdin change it: a
 //! scene's name, `approve`, `problem CODE`, `healthy`,
 //! `refuse CODE [NAME=VALUE]`, `accept`. It prints the calls it takes.
 
@@ -14,8 +15,8 @@ use std::time::Duration;
 use thinkpol_tray::service;
 
 use service::api::JoinState;
+use standin::StandIn;
 use standin::scenes::{SCENES, scene};
-use standin::{StandIn, start_socket};
 
 fn usage() -> ! {
     eprintln!("usage: standin SOCKET [SCENE]\nscenes: stopped, not starting, not installed, {}", SCENES.join(", "));
@@ -71,12 +72,14 @@ fn main() {
     std::thread::park();
 }
 
+#[cfg_attr(windows, allow(unused_variables))]
 async fn serve(service: StandIn, socket: PathBuf, name: String, down: bool) {
     let start = Arc::new(tokio::sync::Notify::new());
+    #[cfg(unix)]
     if name != "not installed" {
         let answer = if name == "not starting" { "bad config.json" } else { "ok" };
         let started = start.clone();
-        start_socket(&socket.with_file_name("start.sock"), answer, move || started.notify_one());
+        standin::start_socket(&socket.with_file_name("start.sock"), answer, move || started.notify_one());
     }
     if down {
         start.notified().await;
@@ -92,7 +95,12 @@ async fn serve(service: StandIn, socket: PathBuf, name: String, down: bool) {
             service.change(|s| s.ended = false);
             continue;
         }
-        start.notified().await;
+        // Windows would start it by its name, which the stand-in has none of.
+        if cfg!(windows) {
+            tokio::time::sleep(Duration::from_secs(3)).await;
+        } else {
+            start.notified().await;
+        }
         service.change(|s| {
             s.ended = false;
             s.status.connection = service::api::ConnectionState::Stopped.into();

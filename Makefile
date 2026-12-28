@@ -1,7 +1,11 @@
 APP := target/thinkpol.app
 export MACOSX_DEPLOYMENT_TARGET := 14.0
 
-.PHONY: app test lint
+# A thinkpol-vpn checkout, for its thinkpol.exe.
+VPN ?= ../thinkpol-vpn
+WINDOWS := x86_64-pc-windows-gnullvm
+
+.PHONY: app windows test lint lint-windows
 
 app:
 	cargo build --release
@@ -13,9 +17,16 @@ app:
 	cp target/release/thinkpol-tray $(APP)/Contents/MacOS/thinkpol
 	codesign --force --sign - $(APP)
 
+# With llvm-mingw's tools on the PATH, and Rust's target of $(WINDOWS).
+windows:
+	python3 windows/pack.py $(VPN)
+
 test:
 	cargo test
 
 lint:
 	cargo fmt --check
 	cargo clippy --all-targets -- -D warnings
+
+lint-windows:
+	cargo clippy --lib --bins --tests --example standin --target $(WINDOWS) -- -D warnings

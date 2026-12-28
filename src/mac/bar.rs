@@ -137,7 +137,7 @@ impl Bar {
         CATransaction::setDisableActions(true);
         let settle = RcBlock::new({
             let still = still.clone();
-            move || app().bar(|bar| bar.settle(picture, &still))
+            move || app().desktop.bar(|bar| bar.settle(picture, &still))
         });
         unsafe { CATransaction::setCompletionBlock(Some(&settle)) };
         let moving = eye::layers(look.eye, motion, EYE, scale, &color, Place::MenuBar, mtm);

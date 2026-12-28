@@ -6,7 +6,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use thinkpol_tray::{menu, model, service};
 
 use menu::{Command, Item, items};
-use model::{Answer, Controls, Eye, Link, Look, Model, Motion, Notice, Page, Tint, clean, machine_name, motion};
+use model::{Answer, Ask, Controls, Eye, Link, Look, Model, Motion, Notice, Page, Tint, clean, machine_name, motion};
 use service::api::{self, ConnectionState, HealthLevel, JoinState, Mode, Status, TransportChoice};
 use service::{Action, Failure};
 use standin::scenes::{SCENES, connected, no_space, scene, silent};
@@ -92,6 +92,39 @@ fn a_kill_switch_on_but_not_in_place_is_orange() {
     status.mode = Mode::Tunnel.into();
     silent(&mut status);
     assert_eq!(look(&status).tint, Tint::Red);
+}
+
+/// It stays over a restart, and without a space nothing else would turn it off.
+#[test]
+fn a_kill_switch_on_without_a_space_can_be_turned_off() {
+    let off = Command::Act(Action::KillSwitch(false));
+    let offers = |model: &Model| {
+        let look = model.look();
+        let picks = items(&look);
+        (look.kill_switch, picks.iter().any(|item| matches!(item, Item::Pick { command, .. } if *command == off)))
+    };
+    assert_eq!(offers(&hearing(&no_space())), (None, false));
+    let mut status = no_space();
+    status.kill_switch.get_or_insert_default().on = true;
+    let mut model = hearing(&status);
+    assert_eq!(offers(&model), (Some(true), true));
+    model.begin(Action::KillSwitch(false));
+    assert_eq!(offers(&model), (Some(false), false), "a click stands until it is answered");
+    assert_eq!(hearing(&connected()).look().kill_switch, None, "in a space it is with the rest");
+}
+
+/// The service holds it there too, and only the status says that it couldn't.
+#[test]
+fn a_kill_switch_not_as_meant_without_a_space_is_said_to_be() {
+    let with = |on, enforced, error: &str| {
+        let kill_switch = api::KillSwitch { on, enforced, error: error.into(), ..Default::default() };
+        let look = look(&Status { kill_switch: Some(kill_switch), ..no_space() });
+        (look.tint, look.lines)
+    };
+    assert_eq!(with(true, true, ""), (Tint::Plain, vec![]));
+    assert_eq!(with(true, false, "apply_failed"), (Tint::Orange, vec!["Kill switch not in place".into()]));
+    assert_eq!(with(false, false, "remove_failed"), (Tint::Plain, vec!["Kill switch still in place".into()]));
+    assert_eq!(with(false, false, "unsupported"), (Tint::Plain, vec![]));
 }
 
 #[test]
@@ -371,21 +404,21 @@ fn a_user_outside_the_group_can_be_allowed() {
     assert_eq!(model.look().page, Page::NotAllowed);
     assert!(offers(&model));
 
-    model.asked_to_allow(Answer::Failed);
+    model.asked(Ask::Allow, Answer::Failed);
     assert!(model.look().failure.is_some() && offers(&model));
     // An administrator may add them elsewhere all the same.
     model.heard(Ok(connected()), at(1));
     assert_eq!(model.look(), look(&connected()));
 
     model.heard(Err(Failure::NotInGroup), at(2));
-    model.asked_to_allow(Answer::Failed);
+    model.asked(Ask::Allow, Answer::Failed);
     let before = {
-        model.asked_to_allow(Answer::Cancelled);
+        model.asked(Ask::Allow, Answer::Cancelled);
         model.look()
     };
     assert!(before.failure.is_none() && offers(&model));
 
-    model.asked_to_allow(Answer::Allowed);
+    model.asked(Ask::Allow, Answer::Allowed);
     assert_ne!(model.look().says, before.says);
     assert!(!offers(&model));
     model.heard(Ok(connected()), at(1));
@@ -615,7 +648,7 @@ fn leaving_asks_by_what_it_takes() {
     let question = |status: &Status| hearing(status).leave_question();
     let (title, on) = question(&connected()).unwrap();
     assert_eq!(title, "Leave home?");
-    assert!(on.contains("kill switch") && clean(on) == on);
+    assert!(on.contains("kill switch") && clean(&on) == on);
     let (_, lan) = question(&Status { mode: Mode::Lan.into(), ..connected() }).unwrap();
     assert!(!lan.contains("kill switch"));
     let mut unnamed = connected();
