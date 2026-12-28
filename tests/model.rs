@@ -719,6 +719,22 @@ fn a_switch_that_another_run_began_ends_by_itself() {
     assert_eq!(model.look().says, "Switching…");
     model.heard(Ok(two_spaces()), at(30));
     assert_eq!(model.look().title, "home");
+
+    // The other run was there first and went back, which this one saw nothing of.
+    assert!(model.go(to("0b"), Some(at(31))));
+    model.stays();
+    assert!(model.go(to("0a"), Some(at(32))));
+    assert!(!model.heard(Err(Failure::Stopped), at(32)));
+    assert_eq!((model.look().title.as_str(), model.look().says.as_str()), ("home", "Switching…"));
+    model.heard(Ok(two_spaces()), at(33));
+    assert_eq!(eye_and_words(&model), eye_and_words(&hearing(&two_spaces())));
+
+    // The eye is orange all the while that the kill switch is off.
+    let mut off = two_spaces();
+    off.kill_switch.as_mut().unwrap().on = false;
+    let mut model = hearing(&off);
+    assert!(model.go(to("0b"), None));
+    assert_eq!((model.look().eye, model.look().tint), (Eye::Busy, Tint::Orange));
 }
 
 #[test]
@@ -845,12 +861,13 @@ fn quitting_asks_by_what_it_ends() {
     let on = question(&connected()).unwrap();
     assert!(on.contains("kill switch"));
     let lan = Status { mode: Mode::Lan.into(), ..connected() };
-    let other = question(&lan).unwrap();
-    assert!(!other.contains("kill switch"));
+    let lan = question(&lan).unwrap();
+    assert!(lan.contains("kill switch") && !lan.contains("internet"), "it goes direct already");
     let mut off = connected();
     off.kill_switch.as_mut().unwrap().on = false;
-    assert_eq!(question(&off), Some(other));
+    assert!(!question(&off).unwrap().contains("kill switch"));
     assert_eq!(question(&no_space()), None);
+    assert_eq!(question(&scene("between spaces").unwrap().status), Some(on));
     assert!(hearing(&no_space()).can_quit_service());
     let mut hung = hearing(&connected());
     hung.heard(Err(Failure::NotAnswering), at(1));
@@ -880,20 +897,21 @@ fn leaving_asks_by_what_it_takes() {
     let (title, on) = question(&connected()).unwrap();
     assert_eq!(title, "Leave home?");
     assert!(on.contains("kill switch") && clean(&on) == on);
-    let (_, lan) = question(&Status { mode: Mode::Lan.into(), ..connected() }).unwrap();
-    assert!(!lan.contains("kill switch"));
+    let lan = question(&Status { mode: Mode::Lan.into(), ..connected() });
+    assert_eq!(lan.unwrap().1, on, "it is the machine's, so off in the other spaces too");
     let mut unnamed = connected();
     unnamed.kill_switch.as_mut().unwrap().on = false;
     unnamed.space_name.clear();
-    assert_eq!(question(&unnamed), Some(("Leave the space?".into(), lan.clone())));
+    let (title, off) = question(&unnamed).unwrap();
+    assert!(title == "Leave the space?" && !off.contains("kill switch"));
     // Once the admin has removed the machine there is still something to leave.
     assert!(question(&scene("removed").unwrap().status).is_some());
     assert_eq!((question(&no_space()), Model::new(None).leave_question(&id("0a"))), (None, None));
     // Another space than the active one takes nothing with it, in none either.
     let model = hearing(&two_spaces());
-    assert_eq!(model.leave_question(&id("0b")), Some(("Leave office?".into(), lan.clone())));
+    assert_eq!(model.leave_question(&id("0b")), Some(("Leave office?".into(), off.clone())));
     assert_eq!(model.leave_question(&id("0c")), None);
-    assert_eq!(question(&scene("between spaces").unwrap().status), Some(("Leave home?".into(), lan)));
+    assert_eq!(question(&scene("between spaces").unwrap().status), Some(("Leave home?".into(), off)));
 }
 
 #[test]

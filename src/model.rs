@@ -403,7 +403,7 @@ impl Model {
     pub fn go(&mut self, going: Going, since: Option<SystemTime>) -> bool {
         let Some(status) = self.status().filter(|_| self.away.is_none()) else { return false };
         let to = match &going {
-            Going::To(id) => spaces(status).into_iter().find(|s| s.id == *id && !s.active),
+            Going::To(id) => spaces(status).into_iter().find(|s| s.id == *id && (!s.active || since.is_some())),
             _ => None,
         };
         let can = match &going {
@@ -432,6 +432,11 @@ impl Model {
                 self.link = None;
             }
         }
+    }
+
+    /// On the way to another space or to none.
+    pub fn is_away(&self) -> bool {
+        self.away.is_some()
     }
 
     /// The service refused the call.
@@ -611,15 +616,19 @@ impl Model {
 
     /// What quitting is asked with; None when it ends nothing worth asking for.
     pub fn quit_question(&self) -> Option<String> {
-        let status = self.status().filter(|s| in_space(s))?;
-        Some(if kill_switch(status).on && !is_lan(status) {
-            format!(
+        let status = self.status()?;
+        match (kill_switch(status).on, in_space(status)) {
+            (true, true) if is_lan(status) => {
+                Some(format!("{THIS_MACHINE} disconnects from the space, and the kill switch turns off."))
+            }
+            // It holds in no space too.
+            (true, _) => Some(format!(
                 "The kill switch turns off too, and {} uses the internet directly.",
                 THIS_MACHINE.replace("This", "this")
-            )
-        } else {
-            format!("{THIS_MACHINE} disconnects from the space.")
-        })
+            )),
+            (false, true) => Some(format!("{THIS_MACHINE} disconnects from the space.")),
+            (false, false) => None,
+        }
     }
 
     /// What leaving this space is asked with, and what it does; None if the machine isn't in it.
@@ -627,8 +636,8 @@ impl Model {
         let status = self.status().filter(|_| self.away.is_none())?;
         let active = in_space(status) && status.space_id == id;
         let name = if active { space(status) } else { spaces(status).into_iter().find(|s| s.id == id)?.name };
-        let off = active && kill_switch(status).on && !is_lan(status);
-        let and = if off { ", and the kill switch goes off" } else { "" };
+        // In LAN too, where it isn't applied: the other spaces go without it from then on.
+        let and = if active && kill_switch(status).on { ", and the kill switch goes off" } else { "" };
         let does = format!("{THIS_MACHINE} forgets its keys{and}. Coming back takes a new join link.");
         Some((format!("Leave {name}?"), does))
     }
@@ -662,7 +671,10 @@ impl Model {
         };
         if let Some(Away { going, name, ended, .. }) = &self.away {
             match going {
-                Going::To(_) => return Look { title: name.clone(), ..nothing(Eye::Busy, "Switching…".into()) },
+                Going::To(_) => {
+                    let tint = if self.status().is_some_and(exposed) { Tint::Orange } else { Tint::Plain };
+                    return Look { title: name.clone(), tint, ..nothing(Eye::Busy, "Switching…".into()) };
+                }
                 Going::Out(_) if *ended => return nothing(Eye::Busy, "Starting…".into()),
                 Going::Joining if *ended => return self.outside(&Status::default()),
                 _ => {}

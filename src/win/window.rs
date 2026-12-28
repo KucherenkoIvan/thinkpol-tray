@@ -665,14 +665,13 @@ fn transports(context: &ViewContext<Page>, entry_node: &EntryNode, name: &str) -
 
 /// WinUI's menu has no quieter words beside a name, and its items no ticks here.
 fn spaces_menu(context: &ViewContext<Page>, look: &Look) -> Menu {
-    fn items(from: Vec<Item>, commands: &mut Vec<Command>, keys: &mut u64) -> Vec<MenuItem> {
+    fn items(from: Vec<Item>, commands: &mut Vec<(Key, Command)>, keys: &mut u64) -> Vec<MenuItem> {
         let item = |item| {
             *keys += 1;
             let key = *keys;
             match item {
                 Item::Pick { label, value, on, enabled, command } => {
-                    commands.push(command);
-                    let key = format!("{}", commands.len() - 1);
+                    commands.push((key.into(), command));
                     let tick = if on { "✓  " } else { "" };
                     let value = if value.is_empty() { String::new() } else { format!("  –  {value}") };
                     let says = format!("{tick}{}{value}", clean(&label));
@@ -688,8 +687,8 @@ fn spaces_menu(context: &ViewContext<Page>, look: &Look) -> Menu {
     let mut commands = vec![];
     let items = items(menu::spaces(look), &mut commands, &mut 0);
     let picked = move |key: Key| {
-        let at = (0..commands.len()).find(|at| Key::from(at.to_string()) == key);
-        at.map_or(Message::Nothing, |at| Message::Command(commands[at].clone()))
+        let command = commands.iter().find(|(its, _)| *its == key);
+        command.map_or(Message::Nothing, |(_, command)| Message::Command(command.clone()))
     };
     Menu::new(items, context.callback(picked))
 }

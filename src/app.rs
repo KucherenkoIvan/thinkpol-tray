@@ -164,6 +164,10 @@ impl<D: Desktop> App<D> {
     }
 
     pub fn join(&self, form: api::JoinRequest) {
+        // Pressed again before the form went.
+        if self.model.borrow().is_away() {
+            return;
+        }
         let request = self.model.borrow().join_request(form);
         let socket = self.socket.clone();
         let goes = self.go(Going::Joining);
@@ -216,9 +220,10 @@ impl<D: Desktop> App<D> {
 
     /// Another run of the app has the machine go there, or not after all.
     pub fn other_goes(&self, going: Option<Going>) {
-        match going {
-            Some(going) => drop(self.model.borrow_mut().go(going, Some(SystemTime::now()))),
-            None => self.model.borrow_mut().stays(),
+        // It knows better than a wait of this run's.
+        self.model.borrow_mut().stays();
+        if let Some(going) = going {
+            self.model.borrow_mut().go(going, Some(SystemTime::now()));
         }
         self.render(None);
     }
@@ -278,7 +283,10 @@ impl<D: Desktop> App<D> {
             return self.desktop.end();
         }
         let socket = self.socket.clone();
-        self.call(async move { service::quit(&socket).await }, |app, result| match result {
+        // The service that is gone then comes back.
+        let away = self.model.borrow().is_away();
+        self.call(async move { service::quit(&socket).await }, move |app, result| match result {
+            Err(failure @ Failure::Stopped) if away => app.end_failed("quit", &failure),
             Ok(()) | Err(Failure::Stopped) => app.desktop.end(),
             Err(failure) => app.end_failed("quit", &failure),
         });

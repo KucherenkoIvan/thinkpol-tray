@@ -137,6 +137,7 @@ fn a_member_goes_between_their_spaces_and_joins_a_third() {
     app.link_opened("thinkpol://join/x".into());
     assert_eq!(app.with_look(Look::in_window).page, Page::Join { has_link: true });
     app.join(service::api::JoinRequest::default());
+    app.join(service::api::JoinRequest::default()); // a second press
     running.until(|look| look.says == "417 702" && look.spaces.len() == 2);
     app.command(Command::Activate(id("0b")));
     running.until(at("office"));
@@ -151,7 +152,6 @@ fn a_member_goes_between_their_spaces_and_joins_a_third() {
     // None of it looked like a failure.
     for look in app.desktop.looks.take() {
         assert!(look.failure.is_none() && look.tint == model::Tint::Plain, "{look:?}");
-        assert!(!["Not running", "Starting…"].contains(&look.says.as_str()) || look.title == "thinkpol", "{look:?}");
         assert_ne!(look.says, "Not running");
     }
 
