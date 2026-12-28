@@ -622,12 +622,14 @@ fn enter(does: &Callback<()>) -> KeyAccelerators {
 
 /// A node's name over how its link does.
 fn linked(name: &str, link: &Link) -> View {
-    let (dot, says) = match link {
+    let (dot, opacity, says): (Brush, _, _) = match link {
         Link::Off => return text(name).into(),
-        Link::Up(says) => (Color::rgb(0x2f, 0xb3, 0x44), says.as_str()),
-        Link::Down => (Color::rgb(0xe5, 0x48, 0x4d), "no answer"),
+        Link::Up(says) => (Color::rgb(0x2f, 0xb3, 0x44).into(), 1.0, says.as_str()),
+        Link::Untold(says) => (ThemeBrush::PrimaryText.into(), QUIET, *says),
+        Link::Down => (Color::rgb(0xe5, 0x48, 0x4d).into(), 1.0, "no answer"),
     };
-    let dot = Ellipse::new().fill(dot).width(7.0).height(7.0).vertical_alignment(VerticalAlignment::Center);
+    let dot =
+        Ellipse::new().fill(dot).opacity(opacity).width(7.0).height(7.0).vertical_alignment(VerticalAlignment::Center);
     let link = StackPanel::new().orientation(Orientation::Horizontal).spacing(6.0);
     StackPanel::new().children((text(name), link.children((dot, text(says).font_size(12.0).opacity(QUIET))))).into()
 }
