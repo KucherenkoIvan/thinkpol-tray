@@ -1,0 +1,321 @@
+//! The app behind its icon and window: what a click does, and what comes of
+//! the service's answers. All of it runs on the window's thread, but for the
+//! calls to the service, which end back on it.
+
+use std::cell::RefCell;
+use std::path::PathBuf;
+use std::time::{Duration, SystemTime};
+
+use tokio::runtime::Handle;
+use tokio::task::AbortHandle;
+
+use crate::menu::Command;
+use crate::model::{Answer, Ask, Look, Model, Motion, Notice, Page, motion};
+use crate::service::{self, Action, Failure, api};
+
+/// Between two statuses while the window is open, and while it is closed.
+const OPEN_INTERVAL: Duration = Duration::from_secs(1);
+const CLOSED_INTERVAL: Duration = Duration::from_secs(3);
+
+/// What the app needs of the system it runs on.
+pub trait Desktop: Sized + 'static {
+    /// Runs it on the window's thread, once what runs there now is over.
+    fn post(then: impl FnOnce(&App<Self>) + Send + 'static);
+    /// Shows it in the icon, and in the window if that is open.
+    fn show(&self, look: &Look, motion: Option<Motion>);
+    /// Opens the window unless it is open, and brings it to the front.
+    fn open_window(&self, look: &Look);
+    fn close_window(&self);
+    fn window_is_open(&self) -> bool;
+    /// Whether the member says yes; while another question is open, no.
+    fn confirmed(&self, question: Question) -> bool;
+    /// Has an administrator asked by the system; the answer goes to [App::answered].
+    fn ask(&self, ask: Ask);
+    fn tell(&self, notice: Notice);
+    fn kill_switch_told() -> Option<SystemTime>;
+    fn keep_kill_switch_told(told: SystemTime);
+    fn end(&self);
+}
+
+pub struct Question {
+    pub title: String,
+    pub says: String,
+    pub yes: &'static str,
+    /// There is no way back from this one: Return is Cancel's.
+    pub careful: bool,
+}
+
+pub fn quitting(says: String) -> Question {
+    Question { title: "Quit thinkpol?".into(), says, yes: "Quit", careful: false }
+}
+
+pub fn leaving((title, says): (String, String)) -> Question {
+    Question { title, says, yes: "Leave", careful: true }
+}
+
+pub fn installing() -> Question {
+    let says = "Everyone on this PC gets the app. An administrator has to allow it.".into();
+    Question { title: "Install thinkpol?".into(), says, yes: "Install", careful: false }
+}
+
+pub struct App<D> {
+    pub desktop: D,
+    socket: PathBuf,
+    start_socket: PathBuf,
+    calls: Handle,
+    pub model: RefCell<Model>,
+    /// What the icon and the window show.
+    look: RefCell<Option<Look>>,
+    watching: RefCell<Option<AbortHandle>>,
+}
+
+impl<D: Desktop> App<D> {
+    pub fn new(desktop: D, socket: PathBuf, start_socket: PathBuf, calls: Handle) -> App<D> {
+        App {
+            desktop,
+            socket,
+            start_socket,
+            calls,
+            model: RefCell::new(Model::new(D::kill_switch_told())),
+            look: RefCell::default(),
+            watching: RefCell::default(),
+        }
+    }
+
+    /// Opens the window, and starts a service that is down.
+    pub fn reopen(&self) {
+        self.model.borrow_mut().opened();
+        self.open_window();
+    }
+
+    pub fn link_opened(&self, link: String) {
+        self.model.borrow_mut().link_opened(link);
+        self.reopen();
+    }
+
+    pub fn command(&self, command: Command) {
+        match command {
+            Command::Act(action) => self.act(action),
+            Command::Window => self.reopen(),
+            Command::Allow => self.ask(Ask::Allow),
+            Command::Install => self.ask(Ask::Install),
+            Command::StopJoin => self.stop_join(),
+            Command::Leave => self.leave(),
+            Command::Quit => self.quit(),
+        }
+    }
+
+    /// Does the call off the window's thread, and hands its end back to it.
+    fn call<T: Send + 'static>(
+        &self,
+        call: impl Future<Output = T> + Send + 'static,
+        then: impl FnOnce(&App<D>, T) + Send + 'static,
+    ) {
+        self.calls.spawn(async move {
+            let result = call.await;
+            D::post(move |app| then(app, result));
+        });
+    }
+
+    pub fn act(&self, action: Action) {
+        let id = self.model.borrow_mut().begin(action.clone());
+        self.render(None);
+        let socket = self.socket.clone();
+        self.call(async move { service::act(&socket, action).await }, move |app, result| {
+            let refused = result.is_err();
+            app.model.borrow_mut().done(id, result, SystemTime::now());
+            app.changed();
+            if refused {
+                app.show_refusal();
+            }
+        });
+    }
+
+    /// A refusal is read in the window, wherever the click was, and beside
+    /// what the service made of the click all the same.
+    fn show_refusal(&self) {
+        if self.desktop.window_is_open() {
+            self.watch(OPEN_INTERVAL);
+        } else {
+            self.open_window();
+        }
+    }
+
+    fn failed(&self, failure: &Failure) {
+        self.model.borrow_mut().failed(failure);
+        self.render(None);
+        self.show_refusal();
+    }
+
+    pub fn join(&self, form: api::JoinRequest) {
+        let request = self.model.borrow().join_request(form);
+        let socket = self.socket.clone();
+        self.call(async move { service::join(&socket, request).await }, |app, result| match result {
+            Ok(progress) => {
+                app.model.borrow_mut().joining(progress);
+                app.changed();
+            }
+            Err(failure) => app.failed(&failure),
+        });
+    }
+
+    fn ask(&self, ask: Ask) {
+        let offered = match ask {
+            Ask::Allow => Page::NotAllowed,
+            Ask::Install => Page::NotInstalled,
+        };
+        // A menu that stayed open may still offer it.
+        if self.model.borrow().asking.is_some() || self.with_look(|look| look.page != offered) {
+            return;
+        }
+        if ask == Ask::Install && !self.desktop.confirmed(installing()) {
+            return;
+        }
+        self.model.borrow_mut().asking = Some(ask);
+        self.render(None);
+        self.desktop.ask(ask);
+    }
+
+    pub fn answered(&self, ask: Ask, answer: Answer) {
+        self.model.borrow_mut().asked(ask, answer);
+        if answer == Answer::Cancelled {
+            return self.render(None);
+        }
+        // Asks the service again at once.
+        self.reopen();
+    }
+
+    fn stop_join(&self) {
+        let socket = self.socket.clone();
+        self.call(async move { service::stop_join(&socket).await }, |app, result| match result {
+            Ok(()) => {
+                app.desktop.close_window();
+                app.model.borrow_mut().join_dropped();
+                app.render(None);
+            }
+            Err(failure) => app.failed(&failure),
+        });
+    }
+
+    fn quit(&self) {
+        let question = self.model.borrow().quit_question();
+        if question.is_some_and(|says| !self.desktop.confirmed(quitting(says))) {
+            return;
+        }
+        if !self.model.borrow().can_quit_service() {
+            return self.desktop.end();
+        }
+        let socket = self.socket.clone();
+        self.call(async move { service::quit(&socket).await }, |app, result| match result {
+            Ok(()) | Err(Failure::Stopped) => app.desktop.end(),
+            Err(failure) => app.end_failed("quit", &failure),
+        });
+    }
+
+    fn end_failed(&self, what: &str, failure: &Failure) {
+        self.model.borrow_mut().end_failed(what, failure);
+        self.render(None);
+        self.show_refusal();
+    }
+
+    fn leave(&self) {
+        let question = self.model.borrow().leave_question();
+        if !question.is_some_and(|question| self.desktop.confirmed(leaving(question))) {
+            return;
+        }
+        let socket = self.socket.clone();
+        self.call(async move { service::leave(&socket).await }, |app, result| match result {
+            Ok(()) | Err(Failure::Stopped) => {
+                app.model.borrow_mut().left(SystemTime::now());
+                app.render(None);
+            }
+            Err(failure) => app.end_failed("leave", &failure),
+        });
+    }
+
+    pub fn open_window(&self) {
+        self.watch(OPEN_INTERVAL);
+        self.with_look(|look| self.desktop.open_window(look));
+        self.render(None);
+    }
+
+    /// The window has closed.
+    pub fn window_closed(&self) {
+        self.model.borrow_mut().window_closed();
+        self.render(None);
+        self.watch(CLOSED_INTERVAL);
+    }
+
+    /// Follows the service's status from now on, once every interval.
+    fn watch(&self, interval: Duration) {
+        let socket = self.socket.clone();
+        let watching = self.calls.spawn(async move {
+            let show = |answer| D::post(move |app| app.heard(answer));
+            service::watch(&socket, interval, show).await;
+        });
+        if let Some(before) = self.watching.replace(Some(watching.abort_handle())) {
+            before.abort();
+        }
+    }
+
+    fn heard(&self, answer: Result<api::Status, Failure>) {
+        let start = self.model.borrow_mut().heard(answer, SystemTime::now());
+        self.changed();
+        if start {
+            let (socket, start_socket) = (self.socket.clone(), self.start_socket.clone());
+            self.call(async move { service::start(&start_socket, &socket).await }, |app, result| {
+                app.model.borrow_mut().started(result);
+                app.render(None);
+            });
+        }
+    }
+
+    fn changed(&self) {
+        let (notices, follow) = {
+            let mut model = self.model.borrow_mut();
+            let told = model.kill_switch_told;
+            let notices = model.notices(SystemTime::now());
+            if let Some(told) = model.kill_switch_told.filter(|_| model.kill_switch_told != told) {
+                D::keep_kill_switch_told(told);
+            }
+            (notices, model.follow_join())
+        };
+        self.render((!notices.is_empty()).then_some(Motion::Waves));
+        notices.into_iter().for_each(|notice| self.desktop.tell(notice));
+        if follow {
+            let socket = self.socket.clone();
+            let following = async move {
+                service::watch_join(&socket, |progress| D::post(move |app| app.join_moved(progress))).await;
+            };
+            self.call(following, |app, ()| {
+                app.model.borrow_mut().join_unfollowed();
+                app.render(None);
+            });
+        }
+    }
+
+    fn join_moved(&self, progress: api::JoinProgress) {
+        let notice = self.model.borrow_mut().join_moved(progress);
+        self.render(None);
+        if let Some(notice) = notice {
+            self.desktop.tell(notice);
+        }
+    }
+
+    /// Shows what changed, with the change's motion or else this one.
+    fn render(&self, or: Option<Motion>) {
+        let look = self.model.borrow().look();
+        let was = self.look.borrow().clone();
+        if was.as_ref() == Some(&look) && or.is_none() {
+            return;
+        }
+        let motion = was.and_then(|was| motion((was.eye, was.tint), (look.eye, look.tint))).or(or);
+        self.look.replace(Some(look.clone()));
+        self.desktop.show(&look, motion);
+    }
+
+    pub fn with_look<T>(&self, then: impl FnOnce(&Look) -> T) -> T {
+        let look = self.model.borrow().look();
+        then(&look)
+    }
+}

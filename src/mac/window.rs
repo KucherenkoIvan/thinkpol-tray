@@ -22,9 +22,10 @@ use super::bar::styled;
 use super::controls::*;
 use super::eye::{self, Place};
 use super::picker::{Picker, Row};
-use super::{app, on_main, resolved, text};
+use super::{Mac, app, resolved, text};
+use crate::app::Desktop;
 use crate::menu::{ALLOW, Command, SPLIT_TUNNELS};
-use crate::model::{Controls, Device, EntryNode, Eye, Link, Look, Motion, Page, Tint, machine_name};
+use crate::model::{Controls, Device, EntryNode, Eye, Link, Look, Motion, Page, THIS_MACHINE, Tint, machine_name};
 use crate::service::Action;
 use crate::service::api::{AddressAction, AddressRule, JoinRequest, Mode, TransportChoice};
 
@@ -115,7 +116,7 @@ enum Shape {
 impl Shape {
     fn of(page: &Page) -> Shape {
         match page {
-            Page::Nothing => Shape::Nothing,
+            Page::Nothing | Page::NotInstalled => Shape::Nothing,
             Page::NotAllowed => Shape::NotAllowed,
             Page::Space(controls) => {
                 let bare =
@@ -246,8 +247,11 @@ define_class!(
     unsafe impl NSWindowDelegate for Window {
         #[unsafe(method(windowWillClose:))]
         fn will_close(&self, _: &NSNotification) {
-            // Later, since this window is still at it.
-            on_main(|app| app.window_closed());
+            // Later, since this window is still at it. Its views go with it.
+            Mac::post(|app| {
+                app.desktop.window.take();
+                app.window_closed();
+            });
         }
     }
 
@@ -483,7 +487,7 @@ impl Window {
         window.setTitle(&text(title));
 
         let (head, page) = match &look.page {
-            Page::Nothing => {
+            Page::Nothing | Page::NotInstalled => {
                 let head = self.head(None);
                 (Some(head), PageViews::Nothing)
             }
@@ -583,7 +587,7 @@ impl Window {
         let kill_switch = small(KILL_SWITCH, "Kill switch");
         let allow_local_network = small(ALLOW_LOCAL_NETWORK, "Allow local network");
         let connect_on_boot = small(CONNECT_AT_START, "Connect at start");
-        self.add_title("This Mac");
+        self.add_title(THIS_MACHINE);
         self.add_group(&[
             tunnel_row("Kill switch", &kill_switch),
             tunnel_row("Allow local network", &allow_local_network),

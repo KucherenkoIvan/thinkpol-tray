@@ -6,7 +6,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use thinkpol_tray::{menu, model, service};
 
 use menu::{Command, Item, items};
-use model::{Answer, Controls, Eye, Link, Look, Model, Motion, Notice, Page, Tint, clean, machine_name, motion};
+use model::{Answer, Ask, Controls, Eye, Link, Look, Model, Motion, Notice, Page, Tint, clean, machine_name, motion};
 use service::api::{self, ConnectionState, HealthLevel, JoinState, Mode, Status, TransportChoice};
 use service::{Action, Failure};
 use standin::scenes::{SCENES, connected, no_space, scene, silent};
@@ -371,21 +371,21 @@ fn a_user_outside_the_group_can_be_allowed() {
     assert_eq!(model.look().page, Page::NotAllowed);
     assert!(offers(&model));
 
-    model.asked_to_allow(Answer::Failed);
+    model.asked(Ask::Allow, Answer::Failed);
     assert!(model.look().failure.is_some() && offers(&model));
     // An administrator may add them elsewhere all the same.
     model.heard(Ok(connected()), at(1));
     assert_eq!(model.look(), look(&connected()));
 
     model.heard(Err(Failure::NotInGroup), at(2));
-    model.asked_to_allow(Answer::Failed);
+    model.asked(Ask::Allow, Answer::Failed);
     let before = {
-        model.asked_to_allow(Answer::Cancelled);
+        model.asked(Ask::Allow, Answer::Cancelled);
         model.look()
     };
     assert!(before.failure.is_none() && offers(&model));
 
-    model.asked_to_allow(Answer::Allowed);
+    model.asked(Ask::Allow, Answer::Allowed);
     assert_ne!(model.look().says, before.says);
     assert!(!offers(&model));
     model.heard(Ok(connected()), at(1));
@@ -615,7 +615,7 @@ fn leaving_asks_by_what_it_takes() {
     let question = |status: &Status| hearing(status).leave_question();
     let (title, on) = question(&connected()).unwrap();
     assert_eq!(title, "Leave home?");
-    assert!(on.contains("kill switch") && clean(on) == on);
+    assert!(on.contains("kill switch") && clean(&on) == on);
     let (_, lan) = question(&Status { mode: Mode::Lan.into(), ..connected() }).unwrap();
     assert!(!lan.contains("kill switch"));
     let mut unnamed = connected();

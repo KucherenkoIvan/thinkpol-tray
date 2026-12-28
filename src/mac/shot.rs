@@ -9,7 +9,7 @@ use block2::RcBlock;
 use objc2::ffi::class_replaceMethod;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Bool, Imp, Sel};
-use objc2::{AnyThread, ClassType, DefinedClass, MainThreadOnly};
+use objc2::{AnyThread, ClassType};
 use objc2_app_kit::{
     NSAppearance, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSApplication, NSBitmapImageFileType,
     NSBitmapImageRep, NSColor, NSCompositingOperation, NSDeviceRGBColorSpace, NSGraphicsContext, NSImage, NSRectFill,
@@ -18,7 +18,8 @@ use objc2_app_kit::{
 use objc2_foundation::{NSDate, NSDictionary, NSPoint, NSRect, NSRunLoop, NSSize, NSString};
 
 use super::bar::Bar;
-use super::{App, leave_alert, quit_alert};
+use super::{App, alert};
+use crate::app::{Desktop, leaving, quitting};
 
 pub struct Shot {
     pub path: PathBuf,
@@ -49,16 +50,16 @@ impl Shot {
         seem_in_front();
         pause(700);
         if self.of == "closed" {
-            return app.close_window();
+            return app.desktop.close_window();
         }
         if self.of.starts_with("thinkpol://") {
             app.link_opened(self.of.clone());
         }
-        if let ("addresses", Some(window)) = (self.of.as_str(), app.ivars().window.borrow().clone()) {
+        if let ("addresses", Some(window)) = (self.of.as_str(), app.desktop.window.borrow().clone()) {
             window.open_addresses();
         }
         pause(1800);
-        if let Some(window) = app.ivars().window.borrow().clone() {
+        if let Some(window) = app.desktop.window.borrow().clone() {
             window.open_picker(&self.of);
         }
         // Some answers take their time.
@@ -72,20 +73,22 @@ impl Shot {
         for (dark, suffix) in [(false, "light"), (true, "dark")] {
             let name = unsafe { if dark { NSAppearanceNameDarkAqua } else { NSAppearanceNameAqua } };
             let look = NSAppearance::appearanceNamed(name).expect("the system's own");
-            NSApplication::sharedApplication(app.mtm()).setAppearance(Some(&look));
-            let model = app.ivars().model.borrow();
-            let alert = match self.of.as_str() {
-                "quit" => Some(quit_alert(model.quit_question().unwrap_or("(asks nothing)"), app.mtm())),
-                "leave" => Some(leave_alert(&model.leave_question().expect("in a space"), app.mtm())),
+            NSApplication::sharedApplication(app.desktop.mtm).setAppearance(Some(&look));
+            let model = app.model.borrow();
+            let question = match self.of.as_str() {
+                "quit" => {
+                    Some(alert(&quitting(model.quit_question().unwrap_or("(asks nothing)".into())), app.desktop.mtm))
+                }
+                "leave" => Some(alert(&leaving(model.leave_question().expect("in a space")), app.desktop.mtm)),
                 _ => None,
             };
             drop(model);
-            let window = match &alert {
+            let window = match &question {
                 Some(alert) => {
                     alert.layout();
                     alert.window()
                 }
-                None => app.ivars().window.borrow().as_ref().expect("opened at the start").on_screen(),
+                None => app.desktop.window.borrow().as_ref().expect("opened at the start").on_screen(),
             };
             pause(400);
             let file = |what: &str| {
@@ -94,7 +97,7 @@ impl Shot {
             };
             let content = window.contentView().expect("a window has content");
             // An alert's frame is of glass, which a picture can't show, and so is a picker's.
-            let glass = alert.is_some() || !window.styleMask().contains(NSWindowStyleMask::Titled);
+            let glass = question.is_some() || !window.styleMask().contains(NSWindowStyleMask::Titled);
             let frame = if glass { None } else { unsafe { content.superview() } };
             let picture = view_picture(&frame.unwrap_or(content));
             look.performAsCurrentDrawingAppearance(&RcBlock::new(|| put_on_ground(&picture)));
@@ -103,7 +106,7 @@ impl Shot {
             let draw = RcBlock::new(|| save(&icon_picture(&icon, dark), &file("-icon")));
             look.performAsCurrentDrawingAppearance(&draw);
         }
-        app.end();
+        app.desktop.end();
     }
 }
 

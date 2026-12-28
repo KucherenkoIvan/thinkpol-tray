@@ -18,6 +18,8 @@ const NOT_IN_PLACE_FOR: Duration = Duration::from_secs(10);
 /// service's next start.
 const BETWEEN_STARTS: Duration = Duration::from_secs(20);
 const NO_SERVER_FOR: Duration = Duration::from_secs(60);
+/// The machine in a sentence, and as a title.
+pub const THIS_MACHINE: &str = if cfg!(windows) { "This PC" } else { "This Mac" };
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -71,6 +73,8 @@ pub struct Look {
 pub enum Page {
     /// Nothing to control: no service, or a server.
     Nothing,
+    /// There is no service, and the app can install one.
+    NotInstalled,
     /// The user may not use the service, until an administrator allows it.
     NotAllowed,
     Space(Controls),
@@ -172,6 +176,13 @@ impl Notice {
     }
 }
 
+/// What only an administrator can do.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Ask {
+    Install,
+    Allow,
+}
+
 /// How an administrator answered the system's question.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Answer {
@@ -197,6 +208,8 @@ pub struct Model {
     pending: Vec<(Option<u32>, Action)>,
     last_id: u32,
     failure: Option<String>,
+    /// What an administrator is being asked.
+    pub asking: Option<Ask>,
     /// The servers whose transports were just picked, and when.
     picks: Vec<(String, SystemTime)>,
 
@@ -226,6 +239,7 @@ impl Model {
             pending: vec![],
             last_id: 0,
             failure: None,
+            asking: None,
             picks: vec![],
             link: None,
             join: None,
@@ -335,8 +349,13 @@ impl Model {
         self.failure = Some(failure_text(failure));
     }
 
-    pub fn asked_to_allow(&mut self, answer: Answer) {
-        self.failure = (answer == Answer::Failed).then(|| "Couldn’t allow this user".into());
+    pub fn asked(&mut self, ask: Ask, answer: Answer) {
+        self.asking = None;
+        let failure = match ask {
+            Ask::Install => "Couldn’t install",
+            Ask::Allow => "Couldn’t allow this user",
+        };
+        self.failure = (answer == Answer::Failed).then(|| failure.into());
         if answer == Answer::Allowed {
             self.service = Service::Looking;
         }
@@ -455,23 +474,23 @@ impl Model {
     }
 
     /// What quitting is asked with; None when it ends nothing worth asking for.
-    pub fn quit_question(&self) -> Option<&'static str> {
+    pub fn quit_question(&self) -> Option<String> {
         let status = self.status().filter(|s| in_space(s))?;
         Some(if kill_switch(status).on && !is_lan(status) {
-            "The kill switch turns off too, and this Mac uses the internet directly."
+            format!(
+                "The kill switch turns off too, and {} uses the internet directly.",
+                THIS_MACHINE.replace("This", "this")
+            )
         } else {
-            "This Mac disconnects from the space."
+            format!("{THIS_MACHINE} disconnects from the space.")
         })
     }
 
     /// What leaving is asked with, and what it does; None in no space.
-    pub fn leave_question(&self) -> Option<(String, &'static str)> {
+    pub fn leave_question(&self) -> Option<(String, String)> {
         let status = self.status().filter(|s| in_space(s))?;
-        let does = if kill_switch(status).on && !is_lan(status) {
-            "This Mac forgets its keys, and the kill switch goes off. Coming back takes a new join link."
-        } else {
-            "This Mac forgets its keys. Coming back takes a new join link."
-        };
+        let and = if kill_switch(status).on && !is_lan(status) { ", and the kill switch goes off" } else { "" };
+        let does = format!("{THIS_MACHINE} forgets its keys{and}. Coming back takes a new join link.");
         Some((format!("Leave {}?", space(status)), does))
     }
 
@@ -500,7 +519,11 @@ impl Model {
             page: Page::Nothing,
         };
         match &self.service {
+            _ if self.asking == Some(Ask::Install) => nothing(Eye::Busy, "Installing…".into()),
             Service::Looking => nothing(Eye::Busy, "Starting…".into()),
+            Service::Failed(Failure::NotInstalled) if cfg!(windows) => {
+                Look { page: Page::NotInstalled, ..nothing(Eye::Shut, failure_text(&Failure::NotInstalled)) }
+            }
             Service::Failed(Failure::NotInGroup) => {
                 Look { page: Page::NotAllowed, ..nothing(Eye::Shut, failure_text(&Failure::NotInGroup)) }
             }
@@ -794,7 +817,8 @@ fn words(name: &str, detail: &str) -> String {
         "kill_switch_not_enforced" => "Kill switch not in place",
         "kill_switch_unsupported" => "Kill switch not possible here",
         "membership_unknown" | "membership_check_failed" => "Group not checked",
-        "isolation_mismatch" => "The space has this Mac as a server",
+        "isolation_mismatch" if !cfg!(windows) => "The space has this Mac as a server",
+        "isolation_mismatch" => "The space has this PC as a server",
         "no_exit" => "No exit offered",
         "no_space" => "In no space",
         "not_running" => "Not running",
