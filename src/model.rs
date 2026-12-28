@@ -349,6 +349,16 @@ impl Model {
         self.failure = Some(failure_text(failure));
     }
 
+    /// A refusal that another run of the app had, in words already.
+    pub fn refused(&mut self, says: String) {
+        self.failure = Some(says);
+    }
+
+    /// The link and the refusal, for the window where that is another run of the app.
+    pub fn for_the_window(&mut self) -> (Option<String>, Option<String>) {
+        (self.link.take(), self.failure.take())
+    }
+
     pub fn asked(&mut self, ask: Ask, answer: Answer) {
         self.asking = None;
         let failure = match ask {

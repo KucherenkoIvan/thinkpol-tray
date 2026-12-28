@@ -46,6 +46,17 @@ pub struct Options {
     pub shot: Option<shot::Shot>,
 }
 
+impl Default for Options {
+    fn default() -> Options {
+        Options {
+            socket: "/private/var/db/thinkpol-api/api.sock".into(),
+            start_socket: "/private/var/run/org.thinkpol.start.sock".into(),
+            #[cfg(debug_assertions)]
+            shot: None,
+        }
+    }
+}
+
 #[cfg(debug_assertions)]
 pub use shot::Shot;
 
@@ -156,14 +167,16 @@ impl Desktop for Mac {
         self.window.borrow().is_some()
     }
 
-    fn confirmed(&self, question: Question) -> bool {
+    fn confirm(&self, question: Question, yes: fn(&App)) {
         let application = NSApplication::sharedApplication(self.mtm);
         if application.modalWindow().is_some() {
-            return false;
+            return;
         }
         let alert = alert(&question, self.mtm);
         application.activate();
-        alert.runModal() == NSAlertFirstButtonReturn
+        if alert.runModal() == NSAlertFirstButtonReturn {
+            yes(&app());
+        }
     }
 
     fn ask(&self, ask: Ask) {

@@ -1,21 +1,28 @@
-use thinkpol_tray::mac::{self, Options};
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
+#[cfg(target_os = "macos")]
+use thinkpol_tray::mac::{self as system, Options};
+#[cfg(windows)]
+use thinkpol_tray::win::{self as system, Options};
 
 const USAGE: &str = "usage: thinkpol-tray [--socket PATH] [--start-socket PATH]";
 
 fn options() -> Option<Options> {
-    let mut options = Options {
-        socket: "/private/var/db/thinkpol-api/api.sock".into(),
-        start_socket: "/private/var/run/org.thinkpol.start.sock".into(),
-        #[cfg(debug_assertions)]
-        shot: None,
-    };
+    let mut options = Options::default();
+    // The browser puts the link there as it came: it is never one of the options.
+    #[cfg(windows)]
+    if let Some(link) = system::link(&system::command_line()) {
+        return Some(Options { link: Some(link), ..options });
+    }
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--socket" => options.socket = args.next()?.into(),
             "--start-socket" => options.start_socket = args.next()?.into(),
-            #[cfg(debug_assertions)]
-            "--shot" => options.shot = Some(mac::Shot { path: args.next()?.into(), of: args.next()? }),
+            #[cfg(windows)]
+            "--window" => options.window = true,
+            #[cfg(all(target_os = "macos", debug_assertions))]
+            "--shot" => options.shot = Some(system::Shot { path: args.next()?.into(), of: args.next()? }),
             _ => return None,
         }
     }
@@ -30,6 +37,6 @@ fn main() -> std::io::Result<()> {
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     let calls = runtime.handle().clone();
     std::thread::Builder::new().name("service".into()).spawn(move || runtime.block_on(std::future::pending::<()>()))?;
-    mac::run(options, calls);
+    system::run(options, calls);
     Ok(())
 }

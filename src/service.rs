@@ -1,4 +1,4 @@
-//! The service's local API: gRPC over a Unix socket, spoken with h2 directly
+//! The service's local API: gRPC over a Unix socket or a pipe, spoken with h2 directly
 //! since the app needs two streams and a few single calls.
 
 use std::collections::BTreeMap;
@@ -8,9 +8,11 @@ use std::time::Duration;
 
 use bytes::{Buf, Bytes, BytesMut};
 use prost::Message;
-use tokio::io::AsyncReadExt;
-use tokio::net::UnixStream;
 use tokio::time::{sleep, timeout};
+
+#[cfg_attr(unix, path = "service/unix.rs")]
+#[cfg_attr(windows, path = "service/windows.rs")]
+mod local;
 
 #[allow(dead_code)]
 pub mod api {
@@ -151,9 +153,9 @@ pub async fn leave(socket: &Path) -> Result<(), Failure> {
 /// Starts a service that is down, and returns once it takes connections.
 pub async fn start(start_socket: &Path, socket: &Path) -> Result<(), Failure> {
     let start = async {
-        ask_to_start(start_socket, socket).await?;
+        local::ask_to_start(start_socket, socket).await?;
         if timeout(START_AGAIN_AFTER, taking_connections(socket)).await.is_err() {
-            ask_to_start(start_socket, socket).await?;
+            local::ask_to_start(start_socket, socket).await?;
             taking_connections(socket).await;
         }
         Ok(())
@@ -161,28 +163,9 @@ pub async fn start(start_socket: &Path, socket: &Path) -> Result<(), Failure> {
     timeout(START_TIMEOUT, start).await.unwrap_or(Err(Failure::NotStarting(String::new())))
 }
 
-async fn ask_to_start(start_socket: &Path, socket: &Path) -> Result<(), Failure> {
-    let mut stream = UnixStream::connect(start_socket).await.map_err(|e| match e.kind() {
-        ErrorKind::PermissionDenied => Failure::NotInGroup,
-        ErrorKind::NotFound if !socket.exists() => Failure::NotInstalled,
-        _ => Failure::Stopped,
-    })?;
-    let mut answer = vec![];
-    let read = (&mut stream).take(1024).read_to_end(&mut answer).await;
-    read.map_err(|_| Failure::NotStarting(String::new()))?;
-    started(&answer)
-}
-
 async fn taking_connections(socket: &Path) {
-    while UnixStream::connect(socket).await.is_err_and(|e| e.kind() != ErrorKind::PermissionDenied) {
+    while local::connect(socket).await.is_err_and(|e| e.kind() != ErrorKind::PermissionDenied) {
         sleep(Duration::from_millis(200)).await;
-    }
-}
-
-fn started(answer: &[u8]) -> Result<(), Failure> {
-    match String::from_utf8_lossy(answer).trim() {
-        "ok" => Ok(()),
-        why => Err(Failure::NotStarting(why.into())),
     }
 }
 
@@ -206,7 +189,7 @@ struct Call {
 
 impl Call {
     async fn open(socket: &Path, method: &str, request: &impl Message) -> Result<Call, Failure> {
-        let stream = UnixStream::connect(socket).await.map_err(|e| match e.kind() {
+        let stream = local::connect(socket).await.map_err(|e| match e.kind() {
             ErrorKind::PermissionDenied => Failure::NotInGroup,
             ErrorKind::NotFound | ErrorKind::ConnectionRefused => Failure::Stopped,
             _ => Failure::refused(e.to_string()),
@@ -386,12 +369,5 @@ mod tests {
             assert_eq!(base64_decoded(text.as_bytes()).as_deref(), Some(bytes.as_bytes()), "{text}");
         }
         assert_eq!(base64_decoded(b"Zg-_"), None);
-    }
-
-    #[test]
-    fn only_ok_says_the_service_starts() {
-        assert_eq!(started(b"ok\n"), Ok(()));
-        assert_eq!(started(b"no config\n"), Err(Failure::NotStarting("no config".into())));
-        assert_eq!(started(b""), Err(Failure::NotStarting(String::new())));
     }
 }

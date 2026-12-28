@@ -27,8 +27,8 @@ pub trait Desktop: Sized + 'static {
     fn open_window(&self, look: &Look);
     fn close_window(&self);
     fn window_is_open(&self) -> bool;
-    /// Whether the member says yes; while another question is open, no.
-    fn confirmed(&self, question: Question) -> bool;
+    /// Asks the member, and goes on if they say yes; not while another question is open.
+    fn confirm(&self, question: Question, yes: fn(&App<Self>));
     /// Has an administrator asked by the system; the answer goes to [App::answered].
     fn ask(&self, ask: Ask);
     fn tell(&self, notice: Notice);
@@ -91,6 +91,12 @@ impl<D: Desktop> App<D> {
     pub fn link_opened(&self, link: String) {
         self.model.borrow_mut().link_opened(link);
         self.reopen();
+    }
+
+    /// Another run of the app was refused something, and this one has the window.
+    pub fn refused(&self, says: String) {
+        self.model.borrow_mut().refused(says);
+        self.open_window();
     }
 
     pub fn command(&self, command: Command) {
@@ -168,9 +174,13 @@ impl<D: Desktop> App<D> {
         if self.model.borrow().asking.is_some() || self.with_look(|look| look.page != offered) {
             return;
         }
-        if ask == Ask::Install && !self.desktop.confirmed(installing()) {
-            return;
+        match ask {
+            Ask::Install => self.desktop.confirm(installing(), |app| app.ask_an_administrator(Ask::Install)),
+            Ask::Allow => self.ask_an_administrator(ask),
         }
+    }
+
+    fn ask_an_administrator(&self, ask: Ask) {
         self.model.borrow_mut().asking = Some(ask);
         self.render(None);
         self.desktop.ask(ask);
@@ -199,9 +209,13 @@ impl<D: Desktop> App<D> {
 
     fn quit(&self) {
         let question = self.model.borrow().quit_question();
-        if question.is_some_and(|says| !self.desktop.confirmed(quitting(says))) {
-            return;
+        match question {
+            Some(says) => self.desktop.confirm(quitting(says), App::quit_now),
+            None => self.quit_now(),
         }
+    }
+
+    fn quit_now(&self) {
         if !self.model.borrow().can_quit_service() {
             return self.desktop.end();
         }
@@ -220,9 +234,12 @@ impl<D: Desktop> App<D> {
 
     fn leave(&self) {
         let question = self.model.borrow().leave_question();
-        if !question.is_some_and(|question| self.desktop.confirmed(leaving(question))) {
-            return;
+        if let Some(question) = question {
+            self.desktop.confirm(leaving(question), App::leave_now);
         }
+    }
+
+    fn leave_now(&self) {
         let socket = self.socket.clone();
         self.call(async move { service::leave(&socket).await }, |app, result| match result {
             Ok(()) | Err(Failure::Stopped) => {
