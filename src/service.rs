@@ -143,6 +143,11 @@ pub async fn quit(socket: &Path) -> Result<(), Failure> {
     ask::<api::QuitResponse>(socket, "Quit", &api::QuitRequest {}).await.map(drop)
 }
 
+/// The service then starts again in no space.
+pub async fn leave(socket: &Path) -> Result<(), Failure> {
+    ask::<api::LeaveResponse>(socket, "Leave", &api::LeaveRequest {}).await.map(drop)
+}
+
 /// Starts a service that is down, and returns once it takes connections.
 pub async fn start(start_socket: &Path, socket: &Path) -> Result<(), Failure> {
     let start = async {

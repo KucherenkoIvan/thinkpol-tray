@@ -152,6 +152,7 @@ impl App {
             Command::Window => self.reopen(),
             Command::Allow => self.allow(),
             Command::StopJoin => self.stop_join(),
+            Command::Leave => self.leave(),
             Command::Quit => self.quit(),
         }
     }
@@ -253,11 +254,35 @@ impl App {
             let result = service::quit(&socket).await;
             on_main(move |app| match result {
                 Ok(()) | Err(Failure::Stopped) => app.end(),
-                Err(failure) => {
-                    app.ivars().model.borrow_mut().quit_failed(&failure);
+                Err(failure) => app.end_failed("quit", &failure),
+            });
+        });
+    }
+
+    fn end_failed(&self, what: &str, failure: &Failure) {
+        self.ivars().model.borrow_mut().end_failed(what, failure);
+        self.render(None);
+        self.show_refusal();
+    }
+
+    fn leave(&self) {
+        let mtm = self.mtm();
+        if NSApplication::sharedApplication(mtm).modalWindow().is_some() {
+            return;
+        }
+        let question = self.ivars().model.borrow().leave_question();
+        if !question.is_some_and(|question| confirmed(&leave_alert(&question, mtm))) {
+            return;
+        }
+        let socket = self.ivars().options.socket.clone();
+        self.ivars().calls.spawn(async move {
+            let result = service::leave(&socket).await;
+            on_main(move |app| match result {
+                Ok(()) | Err(Failure::Stopped) => {
+                    app.ivars().model.borrow_mut().left(SystemTime::now());
                     app.render(None);
-                    app.show_refusal();
                 }
+                Err(failure) => app.end_failed("leave", &failure),
             });
         });
     }
@@ -385,12 +410,25 @@ impl App {
 }
 
 fn quit_alert(question: &str, mtm: MainThreadMarker) -> Retained<NSAlert> {
+    alert("Quit thinkpol?", question, ns_string!("Quit"), mtm)
+}
+
+fn leave_alert((title, does): &(String, &str), mtm: MainThreadMarker) -> Retained<NSAlert> {
+    let alert = alert(title, does, ns_string!("Leave"), mtm);
+    // Return is Cancel's: there is no way back from this one.
+    let buttons = alert.buttons();
+    buttons.objectAtIndex(0).setKeyEquivalent(ns_string!(""));
+    buttons.objectAtIndex(1).setKeyEquivalent(ns_string!("\r"));
+    alert
+}
+
+fn alert(title: &str, says: &str, yes: &NSString, mtm: MainThreadMarker) -> Retained<NSAlert> {
     let alert = NSAlert::new(mtm);
-    alert.setMessageText(ns_string!("Quit thinkpol?"));
-    alert.setInformativeText(&text(question));
+    alert.setMessageText(&text(title));
+    alert.setInformativeText(&text(says));
     let icon = eye::tile(Eye::Shut, 64.0, 4.0, NSColor::labelColor(), NSColor::windowBackgroundColor());
     unsafe { alert.setIcon(Some(&icon)) };
-    alert.addButtonWithTitle(ns_string!("Quit"));
+    alert.addButtonWithTitle(yes);
     alert.addButtonWithTitle(ns_string!("Cancel"));
     alert
 }

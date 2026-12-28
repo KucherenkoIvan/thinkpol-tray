@@ -87,6 +87,11 @@ async fn serve(service: StandIn, socket: PathBuf, name: String, down: bool) {
         print_calls(&service, served).await;
         println!("the service has ended");
         remove(&socket);
+        if service.change(|s| s.calls.last().is_some_and(|call| call == "Leave")) {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            service.change(|s| s.ended = false);
+            continue;
+        }
         start.notified().await;
         service.change(|s| {
             s.ended = false;

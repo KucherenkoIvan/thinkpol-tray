@@ -10,7 +10,7 @@ use thinkpol_tray::service;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
 use service::api::{self, AddressAction, AddressRule, ConnectionState, JoinState, Mode, Status, TransportChoice};
-use service::{Action, Failure, act, join, quit, start, stop_join, watch, watch_join};
+use service::{Action, Failure, act, join, leave, quit, start, stop_join, watch, watch_join};
 use standin::scenes::scene;
 use standin::{StandIn, start_socket};
 
@@ -211,6 +211,29 @@ fn quitting_is_answered_before_the_service_ends() {
         assert_eq!(quit(&folder.socket()).await, Ok(()));
         serving.await.unwrap();
         assert_eq!(quit(&folder.socket()).await, Err(Failure::Stopped));
+    });
+}
+
+#[test]
+fn after_leaving_the_service_comes_back_in_no_space() {
+    run(async {
+        let folder = Folder::new("leave");
+        let service = stand_in("connected");
+        let serving = service.serve(&folder.socket());
+        service.change(|s| s.refuse = Some("files_elsewhere".into()));
+        assert_eq!(leave(&folder.socket()).await, Err(Failure::refused("files_elsewhere")));
+        service.change(|s| s.refuse = None);
+        assert_eq!(leave(&folder.socket()).await, Ok(()));
+        serving.await.unwrap();
+        service.change(|s| s.ended = false);
+        service.serve(&folder.socket());
+        let (send, mut heard) = unbounded_channel();
+        let socket = folder.socket();
+        let watching = watch(&socket, Duration::from_secs(1), move |answer| drop(send.send(answer)));
+        tokio::select! {
+            () = watching => {}
+            answer = heard.recv() => assert_eq!(answer.unwrap().unwrap().health.unwrap().problems, ["no_space"]),
+        }
     });
 }
 
