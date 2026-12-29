@@ -23,15 +23,15 @@ SOCKETS = f"/tmp/standin-{LOOK}"
 # window, a menu of the panel, or a scale for all text.
 PICTURES = [
     ("connected", "two spaces", None),
-    ("spaces", "two spaces", (110, 72)),
+    ("spaces", "two spaces", (110, 54)),
     ("transports", "transports picked", "transports"),
     ("no-space", "no space", None),
     ("waiting", "waiting", None),
     ("no-server-answers", "no server answers", None),
     ("lan", "lan", None),
     ("disconnected", "disconnected", None),
-    ("addresses", "connected", (110, 477)),
-    ("leave", "connected", (110, 938)),
+    ("addresses", "connected", (110, 357)),
+    ("leave", "connected", (110, 680)),
     ("menu", "two spaces", "eye"),
     ("text-200", "two spaces", "text"),
 ]
@@ -148,7 +148,7 @@ def main():
             )
         elif does == "transports":
             # In the first row under Connections.
-            click(x + wide - 90, y + int(os.environ.get("TRANSPORTS_AT", "593")))
+            click(x + wide - 90, y + int(os.environ.get("TRANSPORTS_AT", "431")))
         elif isinstance(does, tuple):
             click(x + does[0], y + does[1])
         time.sleep(1.5)
