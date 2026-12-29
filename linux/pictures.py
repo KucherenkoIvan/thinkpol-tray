@@ -136,8 +136,9 @@ def main():
         print(scene, file=standin.stdin, flush=True)
         settings(interface, "text-scaling-factor", "2.0" if does == "text" else "1.0")
         runs = subprocess.Popen(app, stdout=log, stderr=log, env=display)
-        x, y, wide, high = until("the window is there", window)
+        until("the window is there", window)
         time.sleep(3)
+        x, y, wide, _ = window()
         # The first click in a window may be lost.
         click(x + 30, y + 20)
         if does == "eye":
@@ -147,7 +148,6 @@ def main():
             )
         elif does == "transports":
             # In the first row under Connections.
-            x, y, wide, high = window()
             click(x + wide - 90, y + int(os.environ.get("TRANSPORTS_AT", "593")))
         elif isinstance(does, tuple):
             click(x + does[0], y + does[1])
