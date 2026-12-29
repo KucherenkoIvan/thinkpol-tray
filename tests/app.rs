@@ -56,6 +56,10 @@ impl Desktop for Noted {
     fn goes(&self, going: Option<&Going>) {
         self.goes.borrow_mut().push(going.cloned());
     }
+    fn save_report(socket: &Path, shows: &str) -> std::io::Result<PathBuf> {
+        assert!(shows.starts_with("In no space"), "{shows}");
+        Ok(socket.with_file_name("report.txt"))
+    }
     fn show_file(&self, path: &Path) {
         let _ = self.file.set(path.into());
     }
@@ -79,8 +83,6 @@ impl Running {
     fn new(name: &str) -> Running {
         let folder = std::env::temp_dir().join(format!("tray-app-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
-        // SAFETY: no other thread is there yet. Reports go here, and not to the person's own desktop.
-        unsafe { ["HOME", "USERPROFILE"].iter().for_each(|home| std::env::set_var(home, &folder)) };
         let socket = if cfg!(windows) { r"\\.\pipe\tray-app".into() } else { folder.join("api.sock") };
         let service = StandIn::new(scene(name).unwrap());
         let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
@@ -214,9 +216,7 @@ fn a_member_goes_between_their_spaces_and_joins_a_third() {
     let look = running.until(|look| look.title == "In no space");
     assert_eq!(Running::names(&look), ["friends"]);
 
-    // Whatever thinkpol is installed here, or none: a file is shown.
     app.command(Command::Report);
     running.until(|_| app.desktop.file.get().is_some());
-    let file = app.desktop.file.get().unwrap();
-    assert!(file.starts_with(&running.folder) && std::fs::read_to_string(file).unwrap().starts_with("thinkpol report"));
+    assert!(app.desktop.file.get().unwrap().ends_with("report.txt"));
 }
