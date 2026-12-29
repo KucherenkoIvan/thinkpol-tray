@@ -15,6 +15,7 @@ use windows_sys::Win32::Security::{GetTokenInformation, TOKEN_QUERY, TOKEN_USER,
 use windows_sys::Win32::System::Com::{CoInitializeEx, CoTaskMemFree};
 use windows_sys::Win32::System::Threading::*;
 use windows_sys::Win32::UI::Shell::*;
+use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 use super::{dialog, text, wide};
 use crate::app::Question;
@@ -35,7 +36,7 @@ pub fn allow() -> Answer {
 pub fn uninstall() {
     let question = Question {
         title: "Remove thinkpol?".into(),
-        says: "It goes for everyone on this PC. An administrator has to allow it.".into(),
+        says: "It goes for everyone on this PC.".into(),
         yes: "Remove",
         careful: false,
     };
@@ -50,6 +51,7 @@ pub fn uninstall() {
 
 /// Runs it as an administrator and waits for its end, which its own message puts off for
 /// five minutes at most. Windows' windows are over this one.
+#[allow(clippy::not_unsafe_ptr_arg_deref)] // a window's handle, not a pointer
 pub fn run(window: HWND, program: &Path, arguments: &str) -> Answer {
     let directory = known(&FOLDERID_System);
     let [verb, file, arguments, directory] =
@@ -68,6 +70,11 @@ pub fn run(window: HWND, program: &Path, arguments: &str) -> Answer {
         if ShellExecuteExW(&mut info) == 0 {
             Err(io::Error::last_os_error())
         } else {
+            // Windows' question leaves it behind the others. This puts it above them, but not
+            // for good, and leaves the keyboard where it is.
+            for place in [HWND_TOPMOST, HWND_NOTOPMOST] {
+                SetWindowPos(window, place, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            }
             let mut code = u32::MAX;
             let ended = WaitForSingleObject(info.hProcess, 15 * 60_000) == WAIT_OBJECT_0;
             GetExitCodeProcess(info.hProcess, &mut code);
