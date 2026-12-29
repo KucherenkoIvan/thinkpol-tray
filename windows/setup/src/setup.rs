@@ -47,7 +47,7 @@ pub fn run() {
 unsafe extern "system" fn happened(window: HWND, what: u32, _: WPARAM, _: LPARAM, _: isize) -> HRESULT {
     if what == TDN_CREATED as u32 {
         unsafe {
-            // Windows may open it behind the others. It is over them until administrator::run ends that.
+            // Over the others to its end: when the update closes the app's window, another program's comes up.
             SetWindowPos(window, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
             SetForegroundWindow(window);
             SendMessageW(window, TDM_SET_PROGRESS_BAR_MARQUEE as u32, 1, 0);
