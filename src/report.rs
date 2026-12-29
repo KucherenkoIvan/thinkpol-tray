@@ -47,7 +47,7 @@ pub fn save_by(programs: &[PathBuf], socket: &Path, shows: &str, folders: &[Path
         std::env::consts::OS,
         std::env::consts::ARCH,
     );
-    let name = format!("thinkpol-report-{}{}.txt", machine(), now.replace(':', ""));
+    let name = format!("thinkpol-report-{}.txt", now.replace(':', ""));
     let mut last = io::ErrorKind::NotFound.into();
     for folder in folders.iter().filter(|folder| folder.is_absolute()) {
         let path = folder.join(&name);
@@ -70,18 +70,4 @@ fn written_by(program: &Path, socket: &Path) -> Result<PathBuf, String> {
         path if out.status.success() && !path.is_empty() => Ok(path.into()),
         _ => Err(says(&out.stderr)),
     }
-}
-
-/// The machine's own name with a dash after it, or nothing where it may be an address.
-fn machine() -> String {
-    let name = match std::env::var("COMPUTERNAME") {
-        Ok(name) => name,
-        _ => Command::new("uname")
-            .arg("-n")
-            .output()
-            .map_or(String::new(), |out| String::from_utf8_lossy(&out.stdout).into()),
-    };
-    let name = name.trim().split('.').next().unwrap_or_default();
-    let numbers = name.split(|c: char| !c.is_ascii_digit()).filter(|number| !number.is_empty()).count();
-    if name.is_empty() || numbers > 3 { String::new() } else { format!("{name}-") }
 }
