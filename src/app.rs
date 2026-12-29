@@ -11,7 +11,7 @@ use tokio::runtime::Handle;
 use tokio::task::AbortHandle;
 
 use crate::menu::Command;
-use crate::model::{Answer, Going, Look, Model, Motion, Notice, Page, motion};
+use crate::model::{Answer, Going, Look, Model, Motion, Notice, Page, THIS_MACHINE, motion};
 use crate::report;
 use crate::service::{self, Action, Failure, api};
 
@@ -362,13 +362,19 @@ impl<D: Desktop> App<D> {
     fn leave(&self, id: String, rejoin: Option<api::JoinRequest>) {
         let Some(question) = self.model.borrow().leave_question(&id) else { return };
         let asked = question.clone();
+        let (title, mut says) = question;
+        if rejoin.is_some() {
+            says += &format!(
+                " {THIS_MACHINE} is in the space already, and a link that was used before won’t bring it back."
+            );
+        }
         let yes = move |app: &App<D>| {
             let still = app.model.borrow().leave_question(&id).as_ref() == Some(&asked);
             // Asked again if it has come to take more, or less, than the question said.
             let next = if still { App::leave_now } else { App::leave };
             next(app, id.clone(), rejoin.clone());
         };
-        self.desktop.confirm(leaving(question), Rc::new(yes));
+        self.desktop.confirm(leaving((title, says)), Rc::new(yes));
     }
 
     fn leave_now(&self, id: String, rejoin: Option<api::JoinRequest>) {
