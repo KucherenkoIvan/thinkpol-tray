@@ -269,7 +269,7 @@ fn a_link_to_a_space_the_machine_is_in_joins_it_anew() {
     // Another space than the active one: the service stays.
     running.says_yes();
     running.until(|look| look.says == "417 702" && look.spaces.len() == 1);
-    let said = |link: &str| format!("{link} desk true false false");
+    let said = |link: &str| format!("{link} desk true false false, connects at start: Some(true)");
     assert_eq!(joins(), [format!("Join {}", said(&link))]);
 
     // The active one, whose service ends first.

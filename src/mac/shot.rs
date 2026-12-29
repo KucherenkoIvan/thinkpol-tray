@@ -88,7 +88,7 @@ impl Shot {
                     let status = model.status().expect("the service answers");
                     let other = status.spaces.iter().find(|s| s.name == name.trim());
                     let id = other.map_or(&status.space_id, |s| &s.id);
-                    alert(&leaving(model.leave_question(id).expect("in a space")), app.desktop.mtm)
+                    alert(&leaving(model.leave_question(id, false).expect("in a space")), app.desktop.mtm)
                 }),
             };
             drop(model);

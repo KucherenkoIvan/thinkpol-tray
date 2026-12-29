@@ -14,7 +14,7 @@ pub const SCENES: [&str; 30] = [
     "connected",
     "disconnected",
     "connecting",
-    "no server answers",
+    "no answer",
     "lan",
     "kill switch off",
     "no space",
@@ -51,7 +51,7 @@ pub fn scene(name: &str) -> Option<State> {
         "connected" => {}
         "disconnected" => status.connection = ConnectionState::Stopped.into(),
         "connecting" => status.connection = ConnectionState::Starting.into(),
-        "no server answers" => silent(status),
+        "no answer" => silent(status),
         "lan" => status.mode = Mode::Lan.into(),
         "kill switch off" => kill_switch.on = false,
         "no space" => *status = no_space(),
@@ -194,6 +194,7 @@ pub fn connected() -> Status {
             ..Default::default()
         }),
         connect_on_boot: true,
+        sources: [("connect_on_boot".into(), "member".into())].into(),
         exits: ["relay-home", "relay-2"].map(|name| Exit { name: name.into() }).into(),
         exit: "relay-home".into(),
         address_rules: vec![AddressRule {

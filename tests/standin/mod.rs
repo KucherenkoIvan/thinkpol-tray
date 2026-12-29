@@ -278,7 +278,10 @@ impl State {
                 if let Some(space) = self.status.spaces.iter().find(|s| r.link.ends_with(&s.id)) {
                     return Some(format!("already_in_space space={}", space.id));
                 }
-                let said = format!("{} {} {} {} {}", r.link, r.name, r.lan, r.tunnel, r.kill_switch);
+                let mut said = format!("{} {} {} {} {}", r.link, r.name, r.lan, r.tunnel, r.kill_switch);
+                if r.connect_on_boot.is_some() {
+                    said += &format!(", connects at start: {:?}", r.connect_on_boot);
+                }
                 let join = |s: &mut State| {
                     s.go(scenes::no_space());
                     s.joining(JoinState::Waiting);

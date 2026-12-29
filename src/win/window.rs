@@ -178,6 +178,7 @@ impl Component for Page {
                     lan: *lan,
                     tunnel: *tunnel,
                     kill_switch: *kill_switch,
+                    ..Default::default()
                 });
             }
             Message::Refresh => {

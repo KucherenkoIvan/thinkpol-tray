@@ -603,6 +603,7 @@ impl Rows {
                 lan: lan.is_active(),
                 tunnel: tunnel.is_active(),
                 kill_switch: kill_switch.is_active(),
+                ..Default::default()
             });
         });
         self.foot(&button("Cancel", || app().desktop.close_window()), &join);
