@@ -8,6 +8,7 @@ pub const SPLIT_TUNNELS: [(&str, &str); 3] =
     [("space", "Space’s rules"), ("off", "Everything"), ("domestic-direct", "All but domestic")];
 
 pub const ALLOW: &str = "Allow this user";
+pub const REPORT: &str = "Save report";
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Item {
@@ -43,6 +44,7 @@ pub enum Command {
     /// The spaces are told by their ids.
     Activate(String),
     Leave(String),
+    Report,
     Quit,
 }
 
@@ -71,7 +73,8 @@ pub fn items(look: &Look) -> Vec<Item> {
             items.push(Item::Separator);
         }
     }
-    items.extend([pick("Open thinkpol…", Command::Window), Item::Separator, pick("Quit thinkpol", Command::Quit)]);
+    items.extend([pick("Open thinkpol…", Command::Window), pick(REPORT, Command::Report)]);
+    items.extend([Item::Separator, pick("Quit thinkpol", Command::Quit)]);
     items
 }
 

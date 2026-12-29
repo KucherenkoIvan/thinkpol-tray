@@ -12,7 +12,7 @@ mod shot;
 mod window;
 
 use std::cell::{OnceCell, RefCell};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::SystemTime;
 
@@ -23,7 +23,7 @@ use objc2::runtime::ProtocolObject;
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSAlert, NSAlertFirstButtonReturn, NSAppearance, NSApplication, NSApplicationActivationPolicy,
-    NSApplicationDelegate, NSColor, NSMenu, NSMenuItem,
+    NSApplicationDelegate, NSColor, NSMenu, NSMenuItem, NSWorkspace,
 };
 use objc2_core_foundation::CFRetained;
 use objc2_core_graphics::CGColor;
@@ -187,6 +187,11 @@ impl Desktop for Mac {
 
     fn tell(&self, notice: Notice) {
         notify::tell(notice);
+    }
+
+    fn show_file(&self, path: &Path) {
+        let url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
+        NSWorkspace::sharedWorkspace().activateFileViewerSelectingURLs(&NSArray::from_retained_slice(&[url]));
     }
 
     fn kill_switch_told() -> Option<SystemTime> {

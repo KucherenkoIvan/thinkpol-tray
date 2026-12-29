@@ -3,7 +3,7 @@
 mod standin;
 
 use std::cell::{OnceCell, RefCell};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, mpsc};
 use std::time::{Duration, SystemTime};
 use thinkpol_tray::{app, menu, model, service};
@@ -24,6 +24,7 @@ struct Noted {
     told: RefCell<Vec<Notice>>,
     goes: RefCell<Vec<Option<Going>>>,
     open: OnceCell<()>,
+    file: OnceCell<PathBuf>,
 }
 
 /// The one test's, since there is one queue.
@@ -54,6 +55,13 @@ impl Desktop for Noted {
     }
     fn goes(&self, going: Option<&Going>) {
         self.goes.borrow_mut().push(going.cloned());
+    }
+    fn save_report(socket: &Path, shows: &str) -> std::io::Result<PathBuf> {
+        assert!(shows.starts_with("In no space"), "{shows}");
+        Ok(socket.with_file_name("report.txt"))
+    }
+    fn show_file(&self, path: &Path) {
+        let _ = self.file.set(path.into());
     }
     fn kill_switch_told() -> Option<SystemTime> {
         Some(SystemTime::now())
@@ -207,4 +215,8 @@ fn a_member_goes_between_their_spaces_and_joins_a_third() {
     running.says_yes();
     let look = running.until(|look| look.title == "In no space");
     assert_eq!(Running::names(&look), ["friends"]);
+
+    app.command(Command::Report);
+    running.until(|_| app.desktop.file.get().is_some());
+    assert!(app.desktop.file.get().unwrap().ends_with("report.txt"));
 }

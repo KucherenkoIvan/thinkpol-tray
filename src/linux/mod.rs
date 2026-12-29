@@ -187,6 +187,11 @@ impl Desktop for Linux {
         self.application.send_notification(None, &gio::Notification::new(notice.text()));
     }
 
+    fn show_file(&self, path: &Path) {
+        let launcher = gtk::FileLauncher::new(Some(&gio::File::for_path(path)));
+        launcher.open_containing_folder(None::<&gtk::Window>, gio::Cancellable::NONE, |_| {});
+    }
+
     fn kill_switch_told() -> Option<SystemTime> {
         let told = std::fs::read_to_string(told_file()).ok()?.trim().parse().ok()?;
         UNIX_EPOCH.checked_add(Duration::from_secs(told))
