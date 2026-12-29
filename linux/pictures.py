@@ -73,8 +73,6 @@ def window():
 
 def click(x, y):
     shell(
-        "const seat = imports.gi.Clutter.get_default_backend().get_default_seat();"
-        "global.pointer ??= seat.create_virtual_device(imports.gi.Clutter.InputDeviceType.POINTER_DEVICE);"
         f"global.pointer.notify_absolute_motion(imports.gi.GLib.get_monotonic_time(), {x}, {y}); true"
     )
     time.sleep(0.3)
@@ -116,6 +114,12 @@ def main():
     )
     until("the shell is up", lambda: shell("Main.layoutManager._startingUp === false"))
     shell("Main.overview.hide(); true")
+    # The first click of a new pointer is lost.
+    shell(
+        "const seat = imports.gi.Clutter.get_default_backend().get_default_seat();"
+        "global.pointer = seat.create_virtual_device(imports.gi.Clutter.InputDeviceType.POINTER_DEVICE); true"
+    )
+    click(900, 900)
     display = os.environ | {"WAYLAND_DISPLAY": "wayland-0"}
     standin = subprocess.Popen(
         ["/target/debug/examples/standin", f"{SOCKETS}/api.sock", "connected"],

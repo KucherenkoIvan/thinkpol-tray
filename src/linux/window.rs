@@ -47,6 +47,7 @@ pub struct Window {
 /// over it, and the lists in the rows beside them aren't bold.
 const STYLE: &str = "
 menubutton.space { margin-left: -10px; }
+menubutton.space > button { min-height: 0; padding-top: 2px; padding-bottom: 2px; }
 menubutton.transports { margin-right: -10px; }
 menubutton.transports label { font-weight: normal; }
 ";
@@ -77,7 +78,7 @@ impl Window {
         let scrolled = gtk::ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::Never)
             .propagate_natural_height(true)
-            .child(&page)
+            .child(&adw::Clamp::builder().maximum_size(560).child(&page).build())
             .build();
         let all = adw::ToolbarView::new();
         all.add_top_bar(&header);
