@@ -4,7 +4,7 @@
 ARG UBUNTU=24.04
 FROM ubuntu:$UBUNTU AS build
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        ca-certificates curl gcc libadwaita-1-dev libc6-dev pkg-config protobuf-compiler \
+        ca-certificates curl gcc libadwaita-1-dev libc6-dev libprotobuf-dev pkg-config protobuf-compiler \
     && rm -rf /var/lib/apt/lists/*
 ENV RUSTUP_HOME=/opt/rust CARGO_HOME=/opt/cargo PATH=/opt/cargo/bin:$PATH
 RUN curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --component clippy,rustfmt \
