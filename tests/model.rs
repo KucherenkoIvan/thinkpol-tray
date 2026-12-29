@@ -9,7 +9,9 @@ use menu::{Command, Item, items};
 use model::{
     Answer, Ask, Controls, Eye, Going, Link, Look, Model, Motion, Notice, Page, Tint, clean, machine_name, motion,
 };
-use service::api::{self, ConnectionState, HealthLevel, JoinState, Mode, NeighborState, Status, TransportChoice};
+use service::api::{
+    self, ConnectionState, HealthLevel, JoinFailure, JoinState, Mode, NeighborState, Status, TransportChoice,
+};
 use service::{Action, Failure};
 use standin::scenes::{SCENES, connected, id, no_space, scene, silent};
 
@@ -36,7 +38,7 @@ fn controls(look: &Look) -> &Controls {
 }
 
 fn progress(state: JoinState) -> api::JoinProgress {
-    api::JoinProgress { state: state.into(), join_code: "417 702".into(), until: None }
+    api::JoinProgress { state: state.into(), join_code: "417 702".into(), ..Default::default() }
 }
 
 #[test]
@@ -512,6 +514,14 @@ fn a_link_opens_the_form_and_the_joining_goes_to_its_end() {
     assert!(matches!(look.page, Page::Joining { .. }));
 
     assert_eq!(model.join_moved(progress(JoinState::Approved)), Some(Notice::Approved));
+    let failing = |failure: JoinFailure| api::JoinProgress { failure: failure.into(), ..progress(JoinState::Approved) };
+    let mut said = vec![];
+    for failure in [JoinFailure::Unreachable, JoinFailure::NoMap, JoinFailure::Unspecified] {
+        assert_eq!(model.join_moved(failing(failure)), None);
+        assert_eq!(model.look().title, "Approved");
+        said.push(model.look().lines);
+    }
+    assert!(said[0].len() == 1 && said[1].len() == 1 && said[0] != said[1] && said[2].is_empty(), "{said:?}");
     assert_eq!(model.join_moved(progress(JoinState::Joined)), None);
     model.join_unfollowed();
     // Until the status has the space.

@@ -371,7 +371,7 @@ impl State {
     /// The joining gets to this state, and the machine into the space with it.
     pub fn joining(&mut self, state: JoinState) {
         let (join_code, until) = scenes::join_code_and_end();
-        self.join = Some(JoinProgress { state: state.into(), join_code, until });
+        self.join = Some(JoinProgress { state: state.into(), join_code, until, ..Default::default() });
         let going = matches!(state, JoinState::Connecting | JoinState::Waiting | JoinState::Approved);
         match state {
             JoinState::Joined => {
