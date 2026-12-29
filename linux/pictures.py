@@ -102,6 +102,7 @@ def main():
     settings(interface, "gtk-theme", "Yaru-dark" if LOOK == "dark" else "Yaru")
     settings(interface, "icon-theme", "Yaru-dark" if LOOK == "dark" else "Yaru")
     settings("org.gnome.shell", "enabled-extensions", "['ubuntu-appindicators@ubuntu.com']")
+    settings("org.gnome.desktop.notifications", "show-banners", "false")
     settings("org.gnome.shell", "welcome-dialog-last-shown-version", "999")
     size = "x".join(map(str, SCREEN))
     log = open(os.path.join(FOLDER, f"log-{LOOK}.txt"), "w")

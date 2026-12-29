@@ -52,9 +52,10 @@ menubutton.space > button { min-height: 0; padding-top: 2px; padding-bottom: 2px
 menubutton.transports { margin-right: -10px; }
 menubutton.transports label { font-weight: normal; }
 row.node .subtitle { opacity: 1; }
-list.boxed-list > row > box.header { min-height: 40px; }
-list.boxed-list > row > box.header > box.title { margin-top: 2px; margin-bottom: 2px; border-spacing: 0; }
-preferencesgroup > box > box.header:not(.single-line) { margin-bottom: 0; }
+list.boxed-list > row > box.header { min-height: 36px; }
+list.boxed-list > row > box.header > box.title { margin-top: 0; margin-bottom: 0; border-spacing: 0; }
+preferencesgroup > box { border-spacing: 4px; }
+preferencesgroup > box > box.header.single-line { min-height: 22px; }
 ";
 
 /// The keys and the style, for every window that the app opens.
