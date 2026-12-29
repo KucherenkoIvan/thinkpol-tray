@@ -4,7 +4,7 @@
 use std::time::{Duration, SystemTime};
 
 use crate::service::api::{
-    self, AddressRule, ConnectionState, HealthLevel, JoinProgress, JoinRequest, JoinState, Mode, Neighbor,
+    self, AddressRule, ConnectionState, HealthLevel, JoinFailure, JoinProgress, JoinRequest, JoinState, Mode, Neighbor,
     NeighborState, Status, TransportChoice,
 };
 use crate::service::{ACTION_TIMEOUT, Action, Failure};
@@ -753,6 +753,13 @@ impl Model {
             let until = join.until.and_then(|until| SystemTime::try_from(until).ok());
             Page::Joining { join_code: join.join_code.clone(), until }
         };
+        let failure = match join.failure() {
+            _ if matches!(page, Page::Join { .. }) => None,
+            JoinFailure::Unreachable => Some("The other computer doesn’t answer"),
+            JoinFailure::NoMap => Some("The space’s map doesn’t come"),
+            JoinFailure::Unspecified => None,
+        };
+        let not_as_meant = not_as_meant.then(|| words("kill_switch_not_enforced", &kill_switch.error));
         Look {
             eye,
             tint: if open { Tint::Orange } else { Tint::Plain },
@@ -763,7 +770,7 @@ impl Model {
                 _ => join.join_code,
             },
             failure: self.failure.clone(),
-            lines: not_as_meant.then(|| words("kill_switch_not_enforced", &kill_switch.error)).into_iter().collect(),
+            lines: not_as_meant.into_iter().chain(failure.map(Into::into)).collect(),
             kill_switch: kill_switch
                 .on
                 .then(|| self.pending.iter().all(|(_, action)| *action != Action::KillSwitch(false))),
