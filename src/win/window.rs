@@ -7,7 +7,7 @@ use std::time::{Duration, SystemTime};
 
 use windows_reactor::*;
 use windows_sys::Win32::Foundation::{FILETIME, RECT, SYSTEMTIME};
-use windows_sys::Win32::Globalization::{DATE_MONTHDAY, GetDateFormatEx, GetTimeFormatEx, TIME_NOSECONDS};
+use windows_sys::Win32::Globalization::{DATE_SHORTDATE, GetDateFormatEx, GetTimeFormatEx, TIME_NOSECONDS};
 use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow};
 use windows_sys::Win32::System::SystemInformation::{ComputerNamePhysicalDnsHostname, GetComputerNameExW};
 use windows_sys::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
@@ -805,7 +805,7 @@ fn date(at: SystemTime) -> String {
         SystemTimeToTzSpecificLocalTime(std::ptr::null(), &utc, &mut local);
         let null = std::ptr::null;
         (
-            GetDateFormatEx(null(), DATE_MONTHDAY, &local, null(), day.as_mut_ptr(), 80, null()),
+            GetDateFormatEx(null(), DATE_SHORTDATE, &local, null(), day.as_mut_ptr(), 80, null()),
             GetTimeFormatEx(null(), TIME_NOSECONDS, &local, null(), time.as_mut_ptr(), 80),
         )
     };

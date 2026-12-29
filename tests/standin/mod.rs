@@ -275,6 +275,9 @@ impl State {
                 if !r.link.starts_with("thinkpol://join/") {
                     return Some("bad_link".into());
                 }
+                if let Some(space) = self.status.spaces.iter().find(|s| r.link.ends_with(&s.id)) {
+                    return Some(format!("already_in_space space={}", space.id));
+                }
                 let said = format!("{} {} {} {} {}", r.link, r.name, r.lan, r.tunnel, r.kill_switch);
                 let join = |s: &mut State| {
                     s.go(scenes::no_space());

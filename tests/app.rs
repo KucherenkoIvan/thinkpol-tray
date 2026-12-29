@@ -241,6 +241,51 @@ fn a_member_goes_between_their_spaces_and_joins_a_third() {
 }
 
 #[test]
+fn a_link_to_a_space_the_machine_is_in_joins_it_anew() {
+    let running = Running::new("two spaces");
+    let app = &running.app;
+    let joins = || {
+        running.service.change(|s| s.calls.iter().filter(|call| call.starts_with("Join ")).cloned().collect::<Vec<_>>())
+    };
+    let ends = |look: &Look| matches!(look.page, Page::Join { .. }) || matches!(look.page, Page::Space(_));
+    running.until(ends);
+    let asked = |name: &str| {
+        while app.desktop.asked.borrow().is_empty() {
+            running.next()(app);
+        }
+        assert!(running.last_question().starts_with(&format!("Leave {name}?")), "{}", running.last_question());
+    };
+    let form = || service::api::JoinRequest { name: "desk".into(), lan: true, ..Default::default() };
+
+    // Without a yes nothing happens, and the form stays with its link.
+    let link = format!("thinkpol://join/{}", id("0b"));
+    app.link_opened(link.clone());
+    app.join(form());
+    asked("office");
+    assert_eq!(app.with_look(Look::in_window).page, Page::Join { has_link: true });
+    assert!(app.with_look(|look| look.failure.is_none()));
+    assert_eq!(running.service.change(|s| s.calls.iter().filter(|call| call.starts_with("Leave")).count()), 0);
+
+    // Another space than the active one: the service stays.
+    running.says_yes();
+    running.until(|look| look.says == "417 702" && look.spaces.len() == 1);
+    let said = |link: &str| format!("{link} desk true false false");
+    assert_eq!(joins(), [format!("Join {}", said(&link))]);
+
+    // The active one, whose service ends first.
+    app.command(Command::Activate(id("0a")));
+    running.until(|look| matches!(&look.page, Page::Space(c) if c.space == "home"));
+    let link = format!("thinkpol://join/{}", id("0a"));
+    app.link_opened(link.clone());
+    app.join(form());
+    asked("home");
+    running.says_yes();
+    let look = running.until(|look| look.says == "417 702");
+    assert!(look.failure.is_none() && look.spaces.is_empty(), "{look:?}");
+    assert_eq!(joins().last(), Some(&format!("Join {}", said(&link))));
+}
+
+#[test]
 fn opened_at_a_login_it_stays_without_a_window_or_ends_unseen() {
     let on = Running::closed("connected");
     on.app.stay_or_end();

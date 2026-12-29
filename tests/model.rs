@@ -836,7 +836,7 @@ fn a_joining_from_inside_a_space_is_no_failure() {
     assert_eq!(model.look().in_window().page, Page::Join { has_link: true }, "it may be refused yet");
     model.heard(Err(Failure::Stopped), at(1));
     model.went(at(1));
-    assert_eq!(model.look().title, "Reaching the server…");
+    assert_eq!(model.look().title, "Reaching the space…");
     model.joining(progress(JoinState::Waiting));
     // The space's last status isn't the joining's end.
     for answer in [Ok(two_spaces()), Err(Failure::Stopped), Ok(joining.clone())] {

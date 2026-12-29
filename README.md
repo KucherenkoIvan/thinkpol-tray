@@ -6,7 +6,7 @@ The desktop app of [thinkpol-vpn](https://github.com/KucherenkoIvan/thinkpol-vpn
     make test
     make lint
 
-The build needs `protoc`. The app needs macOS 14.
+The build needs Rust 1.101 and `protoc`. The app needs macOS 14.
 
     make windows  # target/windows/thinkpol-setup.exe: the file that somebody gets
     make lint-windows

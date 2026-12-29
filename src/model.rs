@@ -668,6 +668,13 @@ impl Model {
         }
     }
 
+    /// The space of a join link that was refused because the machine is in it.
+    pub fn is_in(&self, refusal: &Failure) -> Option<String> {
+        let Failure::Refused(code, details) = refusal else { return None };
+        let id = details.get("space").filter(|_| code == "already_in_space")?;
+        self.leave_question(id).map(|_| id.clone())
+    }
+
     /// What leaving this space is asked with, and what it does; None if the machine isn't in it.
     pub fn leave_question(&self, id: &str) -> Option<(String, String)> {
         let status = self.status().filter(|_| self.away.is_none())?;
@@ -742,7 +749,7 @@ impl Model {
             None => JoinState::Unspecified,
         };
         let (eye, title, says) = match state {
-            JoinState::Connecting => (Eye::Wait, "Reaching the server…", ""),
+            JoinState::Connecting => (Eye::Wait, "Reaching the space…", ""),
             JoinState::Waiting => (Eye::Wait, "Waiting for approval", ""),
             JoinState::Approved | JoinState::Joined => (Eye::Busy, "Approved", ""),
             JoinState::Used => (Eye::Shut, "In no space", Notice::LinkUsed.text()),
