@@ -8,7 +8,6 @@ pub const SPLIT_TUNNELS: [(&str, &str); 3] =
     [("space", "Space’s rules"), ("off", "Everything"), ("domestic-direct", "All but domestic")];
 
 pub const ALLOW: &str = "Allow this user";
-pub const INSTALL: &str = "Install…";
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Item {
@@ -40,7 +39,6 @@ pub enum Command {
     Act(Action),
     Window,
     Allow,
-    Install,
     StopJoin,
     /// The spaces are told by their ids.
     Activate(String),
@@ -64,7 +62,6 @@ pub fn items(look: &Look) -> Vec<Item> {
     }
     match &look.page {
         Page::Nothing => {}
-        Page::NotInstalled => items.extend([pick(INSTALL, Command::Install), Item::Separator]),
         Page::NotAllowed => items.extend([pick(ALLOW, Command::Allow), Item::Separator]),
         Page::Space(controls) => settings(controls, &mut items),
         Page::Join { .. } => items.extend([pick("Join…", Command::Window), Item::Separator]),

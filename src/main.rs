@@ -23,6 +23,8 @@ fn options() -> Option<Options> {
             "--start-socket" => options.start_socket = args.next()?.into(),
             #[cfg(windows)]
             "--window" => options.window = true,
+            #[cfg(windows)]
+            "--uninstall" => options.uninstall = true,
             #[cfg(all(target_os = "macos", debug_assertions))]
             "--shot" => options.shot = Some(system::Shot { path: args.next()?.into(), of: args.next()? }),
             #[cfg(target_os = "linux")]

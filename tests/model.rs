@@ -7,7 +7,7 @@ use thinkpol_tray::{menu, model, service};
 
 use menu::{Command, Item, items};
 use model::{
-    Answer, Ask, Controls, Eye, Going, Link, Look, Model, Motion, Notice, Page, Tint, clean, machine_name, motion,
+    Answer, Controls, Eye, Going, Link, Look, Model, Motion, Notice, Page, Tint, answer, clean, machine_name, motion,
 };
 use service::api::{self, ConnectionState, HealthLevel, JoinState, Mode, NeighborState, Status, TransportChoice};
 use service::{Action, Failure};
@@ -388,25 +388,42 @@ fn a_user_outside_the_group_can_be_allowed() {
     assert_eq!(model.look().page, Page::NotAllowed);
     assert!(offers(&model));
 
-    model.asked(Ask::Allow, Answer::Failed);
+    model.asked(Answer::Failed(String::new()));
     assert!(model.look().failure.is_some() && offers(&model));
     // An administrator may add them elsewhere all the same.
     model.heard(Ok(connected()), at(1));
     assert_eq!(model.look(), look(&connected()));
 
     model.heard(Err(Failure::NotInGroup), at(2));
-    model.asked(Ask::Allow, Answer::Failed);
+    model.asked(Answer::Failed(String::new()));
     let before = {
-        model.asked(Ask::Allow, Answer::Cancelled);
+        model.asked(Answer::Cancelled);
         model.look()
     };
     assert!(before.failure.is_none() && offers(&model));
 
-    model.asked(Ask::Allow, Answer::Allowed);
+    model.asked(Answer::Failed("no such file".into()));
+    assert!(model.look().failure.is_some_and(|failure| failure.contains("no such file")));
+
+    model.asked(Answer::Allowed);
     assert_ne!(model.look().says, before.says);
     assert!(!offers(&model));
     model.heard(Ok(connected()), at(1));
     assert_eq!(model.look(), look(&connected()));
+}
+
+#[test]
+fn a_no_to_windows_is_not_a_failure() {
+    let refused = |code| answer(Err(std::io::Error::from_raw_os_error(code)));
+    assert_eq!(answer(Ok(0)), Answer::Allowed);
+    assert_eq!(refused(1223), Answer::Cancelled);
+    assert!(matches!(refused(5), Answer::Failed(why) if !why.is_empty()));
+    // It has said why itself, unless it broke down.
+    assert_eq!(answer(Ok(1)), Answer::Failed(String::new()));
+    assert_eq!(answer(Ok(77)), Answer::Failed(String::new()));
+    for broke in [2, 64, 0xc000_0005] {
+        assert!(matches!(answer(Ok(broke)), Answer::Failed(why) if !why.is_empty()), "{broke}");
+    }
 }
 
 #[test]

@@ -35,7 +35,7 @@ use objc2_user_notifications::{
 use tokio::runtime::Handle;
 
 use crate::app::{Desktop, Question, Yes};
-use crate::model::{Ask, Eye, Look, Motion, Notice, clean};
+use crate::model::{Eye, Look, Motion, Notice, clean};
 use bar::Bar;
 use window::Window;
 
@@ -179,10 +179,10 @@ impl Desktop for Mac {
         }
     }
 
-    fn ask(&self, ask: Ask) {
+    fn ask(&self) {
         let answer = allow::ask(self.mtm);
         // After the refusals that came while the question was open.
-        Mac::post(move |app| app.answered(ask, answer));
+        Mac::post(move |app| app.answered(answer));
     }
 
     fn tell(&self, notice: Notice) {

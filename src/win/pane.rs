@@ -10,9 +10,9 @@ use windows_reactor::LocalSender;
 
 use super::mailbox::{self, Reader, Told};
 use super::window::{Message, Page};
-use super::{Options, install};
+use super::{Options, administrator};
 use crate::app::{Desktop, Question, Yes};
-use crate::model::{Ask, Going, Look, Motion, Notice};
+use crate::model::{Going, Look, Motion, Notice};
 
 pub type App = crate::app::App<Pane>;
 
@@ -95,10 +95,10 @@ impl Desktop for Pane {
         self.page(Message::Ask(Rc::new(question), yes));
     }
 
-    fn ask(&self, ask: Ask) {
-        std::thread::spawn(move || {
-            let answer = install::ask(ask);
-            Pane::post(move |app| app.answered(ask, answer));
+    fn ask(&self) {
+        std::thread::spawn(|| {
+            let answer = administrator::allow();
+            Pane::post(move |app| app.answered(answer));
         });
     }
 

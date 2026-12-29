@@ -118,7 +118,7 @@ impl Shape {
     fn of(look: &Look) -> Shape {
         let spaces = !look.spaces.is_empty();
         match &look.page {
-            Page::Nothing | Page::NotInstalled => Shape::Nothing,
+            Page::Nothing => Shape::Nothing,
             Page::NotAllowed => Shape::NotAllowed,
             Page::Space(controls) => {
                 let bare =
@@ -525,7 +525,7 @@ impl Window {
 
         let spaces = !look.spaces.is_empty();
         let (head, page) = match &look.page {
-            Page::Nothing | Page::NotInstalled => {
+            Page::Nothing => {
                 let head = self.head(&[], false);
                 (Some(head), PageViews::Nothing)
             }

@@ -1,3 +1,6 @@
+[workspace]
+members = ["windows/setup"]
+
 [package]
 name = "thinkpol-tray"
 version = "0.1.0"
@@ -36,7 +39,6 @@ windows-sys = { version = "0.101", features = [
     "Win32_Globalization",
     "Win32_Graphics_Gdi",
     "Win32_Security_Authorization",
-    "Win32_Security_Cryptography",
     "Win32_Storage_FileSystem",
     "Win32_System_Com",
     "Win32_System_DataExchange",
@@ -66,3 +68,4 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
+trim-paths = "all"

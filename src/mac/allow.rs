@@ -19,7 +19,7 @@ const CANCELLED: i32 = -128;
 /// Asks, and returns once it is answered: AppleScript is only for the main
 /// thread, so the app stands still meanwhile.
 pub fn ask(mtm: MainThreadMarker) -> Answer {
-    let Some(user) = user() else { return Answer::Failed };
+    let Some(user) = user() else { return failed() };
     let answer = run(&format!("{} with administrator privileges", adding(&user)));
     // Clicks the app couldn't take meanwhile would ask again.
     let clicks = NSEventMask::LeftMouseDown | NSEventMask::LeftMouseUp | NSEventMask::KeyDown;
@@ -59,7 +59,7 @@ fn adding(user: &str) -> String {
 
 fn run(script: &str) -> Answer {
     let Some(script) = NSAppleScript::initWithSource(NSAppleScript::alloc(), &NSString::from_str(script)) else {
-        return Answer::Failed;
+        return failed();
     };
     let mut error: Option<Retained<NSDictionary<NSString>>> = None;
     // The binding's own method doesn't know that a failed script returns nothing.
@@ -71,8 +71,12 @@ fn run(script: &str) -> Answer {
     let number = error.and_then(|error| error.objectForKey(unsafe { NSAppleScriptErrorNumber }));
     match number.and_then(|number| number.downcast::<NSNumber>().ok()) {
         Some(number) if number.intValue() == CANCELLED => Answer::Cancelled,
-        _ => Answer::Failed,
+        _ => failed(),
     }
+}
+
+fn failed() -> Answer {
+    Answer::Failed(String::new())
 }
 
 #[cfg(test)]
@@ -118,8 +122,8 @@ mod tests {
     fn a_cancelled_question_is_told_from_a_failed_one() {
         assert_eq!(run("return 1"), Answer::Allowed);
         assert_eq!(run("error number -128"), Answer::Cancelled);
-        assert_eq!(run("error number -60005"), Answer::Failed);
-        assert_eq!(run("not AppleScript ("), Answer::Failed);
+        assert_eq!(run("error number -60005"), failed());
+        assert_eq!(run("not AppleScript ("), failed());
     }
 
     #[test]

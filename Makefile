@@ -22,11 +22,11 @@ windows:
 	python3 windows/pack.py $(VPN)
 
 test:
-	cargo test
+	cargo test --workspace
 
 lint:
 	cargo fmt --check
-	cargo clippy --all-targets -- -D warnings
+	cargo clippy --workspace --all-targets -- -D warnings
 
 lint-windows:
-	cargo clippy --lib --bins --tests --example standin --target $(WINDOWS) -- -D warnings
+	cargo clippy --workspace --lib --bins --tests --example standin --target $(WINDOWS) -- -D warnings

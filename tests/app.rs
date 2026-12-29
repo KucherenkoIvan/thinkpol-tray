@@ -10,7 +10,7 @@ use thinkpol_tray::{app, menu, model, service};
 
 use app::{Desktop, Question, Yes};
 use menu::Command;
-use model::{Ask, Going, Look, Motion, Notice, Page};
+use model::{Going, Look, Motion, Notice, Page};
 use standin::StandIn;
 use standin::scenes::{id, scene};
 
@@ -48,7 +48,7 @@ impl Desktop for Noted {
     fn confirm(&self, question: Question, yes: Yes<Noted>) {
         self.asked.borrow_mut().push((question.title + " " + &question.says, yes));
     }
-    fn ask(&self, _: Ask) {}
+    fn ask(&self) {}
     fn tell(&self, notice: Notice) {
         self.told.borrow_mut().push(notice);
     }

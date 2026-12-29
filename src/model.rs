@@ -107,8 +107,6 @@ pub struct Space {
 pub enum Page {
     /// Nothing to control: no service, or a server.
     Nothing,
-    /// There is no service, and the app can install one.
-    NotInstalled,
     /// The user may not use the service, until an administrator allows it.
     NotAllowed,
     Space(Controls),
@@ -215,19 +213,27 @@ impl Notice {
     }
 }
 
-/// What only an administrator can do.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Ask {
-    Install,
-    Allow,
-}
-
 /// How an administrator answered the system's question.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Answer {
     Allowed,
     Cancelled,
-    Failed,
+    /// Why, or "" where that isn't known or was shown already.
+    Failed(String),
+}
+
+/// What became of the `thinkpol.exe` that Windows was asked to run as an administrator:
+/// its exit code, or why it didn't run.
+pub fn answer(ran: std::io::Result<u32>) -> Answer {
+    const ERROR_CANCELLED: i32 = 1223;
+    match ran {
+        Ok(0) => Answer::Allowed,
+        // What it exits with after it said why in a window (`-window`).
+        Ok(1 | 66..=78) => Answer::Failed(String::new()),
+        Ok(code) => Answer::Failed(format!("thinkpol.exe ended with {code:#x}")),
+        Err(error) if error.raw_os_error() == Some(ERROR_CANCELLED) => Answer::Cancelled,
+        Err(error) => Answer::Failed(error.to_string()),
+    }
 }
 
 /// Where the member has the machine go. The service ends for it and starts again there.
@@ -285,8 +291,8 @@ pub struct Model {
     pending: Vec<(Option<u32>, Action)>,
     last_id: u32,
     failure: Option<String>,
-    /// What an administrator is being asked.
-    pub asking: Option<Ask>,
+    /// An administrator is being asked to allow this user.
+    pub asking: bool,
     /// When transports were last picked.
     picked: Option<SystemTime>,
 
@@ -318,7 +324,7 @@ impl Model {
             pending: vec![],
             last_id: 0,
             failure: None,
-            asking: None,
+            asking: false,
             picked: None,
             link: None,
             join: None,
@@ -519,15 +525,14 @@ impl Model {
         (self.link.take(), self.failure.take())
     }
 
-    pub fn asked(&mut self, ask: Ask, answer: Answer) {
-        self.asking = None;
-        let failure = match ask {
-            Ask::Install => "Couldn’t install",
-            Ask::Allow => "Couldn’t allow this user",
-        };
-        self.failure = (answer == Answer::Failed).then(|| failure.into());
-        if answer == Answer::Allowed {
-            self.service = Service::Looking;
+    pub fn asked(&mut self, answer: Answer) {
+        self.asking = false;
+        self.failure = None;
+        match answer {
+            Answer::Allowed => self.service = Service::Looking,
+            Answer::Cancelled => {}
+            Answer::Failed(why) if why.is_empty() => self.failure = Some("Couldn’t allow this user".into()),
+            Answer::Failed(why) => self.failure = Some(format!("Couldn’t allow this user: {why}")),
         }
     }
 
@@ -706,11 +711,7 @@ impl Model {
             }
         }
         match &self.service {
-            _ if self.asking == Some(Ask::Install) => nothing(Eye::Busy, "Installing…".into()),
             Service::Looking => nothing(Eye::Busy, "Starting…".into()),
-            Service::Failed(Failure::NotInstalled) if cfg!(windows) => {
-                Look { page: Page::NotInstalled, ..nothing(Eye::Shut, failure_text(&Failure::NotInstalled)) }
-            }
             Service::Failed(Failure::NotInGroup) => {
                 Look { page: Page::NotAllowed, ..nothing(Eye::Shut, failure_text(&Failure::NotInGroup)) }
             }
