@@ -904,6 +904,15 @@ fn a_refused_quit_says_what_is_still_there() {
 }
 
 #[test]
+fn a_rejoin_takes_along_what_the_member_chose() {
+    let mut status = connected();
+    status.sources =
+        [("connect_on_boot", "space"), ("allow_local_network", "member")].map(|(k, v)| (k.into(), v.into())).into();
+    let request = hearing(&status).rejoin_request(api::JoinRequest::default());
+    assert_eq!((request.connect_on_boot, request.allow_local_network), (None, Some(true)));
+}
+
+#[test]
 fn leaving_asks_by_what_it_takes() {
     let question = |status: &Status| hearing(status).leave_question(&id("0a"), false);
     let (title, on) = question(&connected()).unwrap();
