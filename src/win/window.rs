@@ -7,7 +7,7 @@ use std::time::{Duration, SystemTime};
 
 use windows_reactor::*;
 use windows_sys::Win32::Foundation::{FILETIME, RECT, SYSTEMTIME};
-use windows_sys::Win32::Globalization::{GetTimeFormatEx, TIME_NOSECONDS};
+use windows_sys::Win32::Globalization::{DATE_MONTHDAY, GetDateFormatEx, GetTimeFormatEx, TIME_NOSECONDS};
 use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow};
 use windows_sys::Win32::System::SystemInformation::{ComputerNamePhysicalDnsHostname, GetComputerNameExW};
 use windows_sys::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
@@ -559,7 +559,7 @@ impl Build<'_> {
         let digits = digits.horizontal_alignment(HorizontalAlignment::Center);
         self.card(Border::new().content(digits), 72.0);
         self.row(text("Compare with"), text("whoever sent the join link").opacity(QUIET));
-        self.row(text("Until"), text(&until.map(time).unwrap_or_default()).opacity(QUIET));
+        self.row(text("Until"), text(&until.map(date).unwrap_or_default()).opacity(QUIET));
         self.foot([("Close", Message::Close), ("Stop joining", Message::Command(Command::StopJoin))]);
     }
 
@@ -791,21 +791,26 @@ fn highest() -> f64 {
     }
 }
 
-/// The time of the day as the member has it set.
-fn time(at: SystemTime) -> String {
+/// The day and the time, as the member has them set.
+fn date(at: SystemTime) -> String {
     let since = at.duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default();
     // Windows counts tenths of a microsecond from 1601.
     let ticks = since.as_nanos() as u64 / 100 + 116_444_736_000_000_000;
     let ticks = FILETIME { dwLowDateTime: ticks as u32, dwHighDateTime: (ticks >> 32) as u32 };
-    let mut text = [0; 80];
+    let (mut day, mut time) = ([0; 80], [0; 80]);
     // SAFETY: each call writes at most what it is given.
-    let n = unsafe {
+    let (days, times) = unsafe {
         let (mut utc, mut local): (SYSTEMTIME, SYSTEMTIME) = std::mem::zeroed();
         FileTimeToSystemTime(&ticks, &mut utc);
         SystemTimeToTzSpecificLocalTime(std::ptr::null(), &utc, &mut local);
-        GetTimeFormatEx(std::ptr::null(), TIME_NOSECONDS, &local, std::ptr::null(), text.as_mut_ptr(), 80)
+        let null = std::ptr::null;
+        (
+            GetDateFormatEx(null(), DATE_MONTHDAY, &local, null(), day.as_mut_ptr(), 80, null()),
+            GetTimeFormatEx(null(), TIME_NOSECONDS, &local, null(), time.as_mut_ptr(), 80),
+        )
     };
-    String::from_utf16_lossy(&text[..(n as usize).saturating_sub(1)])
+    let text = |of: &[u16], n: i32| String::from_utf16_lossy(&of[..(n as usize).saturating_sub(1)]);
+    format!("{}, {}", text(&day, days), text(&time, times))
 }
 
 /// What the machine calls itself, "" if it doesn't.
