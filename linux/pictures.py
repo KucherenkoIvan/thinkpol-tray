@@ -140,8 +140,6 @@ def main():
         until("the window is there", window)
         time.sleep(3)
         x, y, wide, _ = window()
-        # The first click in a window may be lost.
-        click(x + 30, y + 20)
         if does == "eye":
             shell(
                 "const item = Object.entries(Main.panel.statusArea).find(([name]) => name.startsWith('appindicator'));"

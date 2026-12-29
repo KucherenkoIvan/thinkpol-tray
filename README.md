@@ -1,6 +1,6 @@
 # thinkpol-tray
 
-The desktop app of [thinkpol-vpn](https://github.com/KucherenkoIvan/thinkpol-vpn), for the Mac and Windows 11: an eye in the menu bar or the taskbar and one window, native and light. It talks to the thinkpol service on the same machine.
+The desktop app of [thinkpol-vpn](https://github.com/KucherenkoIvan/thinkpol-vpn), for the Mac, Windows 11 and Linux: an eye in the menu bar, the taskbar or the panel and one window, native and light. It talks to the thinkpol service on the same machine.
 
     make app      # target/thinkpol.app, signed for this machine only
     make test
@@ -12,6 +12,14 @@ The build needs `protoc`. The app needs macOS 14.
     make lint-windows
 
 These build on the Mac too, or on Linux. They need [llvm-mingw](https://github.com/mstorsjo/llvm-mingw) on the PATH and `rustup target add x86_64-pc-windows-gnullvm`; `make windows` also needs Go and a thinkpol-vpn checkout beside this one, or `VPN=PATH`. The folder has the app, WinUI's own files, `thinkpol.exe`, the licences and a list of every file's hash. Install in the app copies it to Program Files and checks each file on the way. Without `make windows` the app has no hashes and refuses to install.
+
+On Linux it is GTK 4.14 and libadwaita 1.5, which Ubuntu 24.04 and later have. There is no package yet. It builds in an image, on any machine with Docker:
+
+    docker build --target build -t thinkpol-tray-build linux
+    linux/build.sh cargo build
+    linux/build.sh cargo clippy --lib --bins --tests --example standin -- -D warnings
+
+`linux/pictures.py` takes pictures of it on Ubuntu's own desktop, on a screen that isn't there.
 
 The eye is open when connected, crossed out when not, red when no server answers and orange while the kill switch is off. While connecting its pupil spins; while an admin decides on a join request it is an hourglass.
 
@@ -34,5 +42,6 @@ A debug build also draws itself, light and dark, into PNG files: `--shot PATH wi
 - `src/service.rs`, `src/model.rs`, `src/menu.rs`: the calls, what the app shows for what the service answers, and the menu's contents. They draw nothing; `src/service/` has each system's way to the service.
 - `src/mac/`: AppKit, through [objc2](https://github.com/madsmtm/objc2).
 - `src/win/`: the icon and its menu, which run all day, and the window, a second run of the program that ends when it is closed. WinUI, through [windows-reactor](https://crates.io/crates/windows-reactor), is only in the window's. `install.rs` is the step that asks for an administrator.
+- `src/linux/`: GTK and libadwaita. `tray.rs` is the eye and its menu over D-Bus, for a desktop that shows StatusNotifierItem; without one the window does everything.
 - `windows/pack.py` makes the folder.
 - `proto/localapi.proto` is thinkpol-vpn's `proto/thinkpol/localapi/v1/localapi.proto` as of its commit b8ac36ed.
