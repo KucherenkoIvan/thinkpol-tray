@@ -1,5 +1,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+#[cfg(target_os = "linux")]
+use thinkpol_tray::linux::{self as system, Options};
 #[cfg(target_os = "macos")]
 use thinkpol_tray::mac::{self as system, Options};
 #[cfg(windows)]
@@ -23,6 +25,8 @@ fn options() -> Option<Options> {
             "--window" => options.window = true,
             #[cfg(all(target_os = "macos", debug_assertions))]
             "--shot" => options.shot = Some(system::Shot { path: args.next()?.into(), of: args.next()? }),
+            #[cfg(target_os = "linux")]
+            link if link.starts_with(system::LINKS) => {}
             _ => return None,
         }
     }

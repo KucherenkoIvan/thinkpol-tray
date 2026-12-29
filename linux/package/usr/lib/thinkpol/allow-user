@@ -1,0 +1,6 @@
+#!/bin/sh
+# Lets the user who asked use thinkpol. pkexec runs it as root and says who asked:
+# nothing here comes from them.
+set -e
+user=$(/usr/bin/id -nu "$PKEXEC_UID")
+exec /usr/bin/gpasswd -a "$user" thinkpol

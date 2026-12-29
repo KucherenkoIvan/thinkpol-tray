@@ -1,0 +1,22 @@
+#!/bin/sh
+# The service runs a copy of thinkpol that it keeps itself, so what this does is
+# thinkpol's own install, or its update, which puts the old one back if it fails.
+set -e
+new=/usr/lib/thinkpol/thinkpol
+installed=/usr/local/bin/thinkpol
+record=/usr/local/bin/.thinkpol.update.lock
+case "$1" in
+configure | abort-remove)
+    # After an update that was cut off with its thinkpol in place, the next one refuses.
+    # This fails too while that one still runs.
+    if [ -s $record ] && [ -e /etc/systemd/system/thinkpol.service ] && [ -e $installed ]; then
+        $new service update -rollback || [ ! -s $record ]
+    fi
+    if [ -e /etc/systemd/system/thinkpol.service ] && [ -e $installed ] && ! cmp -s $new $installed; then
+        $new service update $new
+    else
+        # A node that has its config.json keeps it.
+        $new service install -user= -mode tunnel
+    fi
+    ;;
+esac

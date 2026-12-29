@@ -1,0 +1,10 @@
+Package: thinkpol
+Version: VERSION
+Architecture: amd64
+Maintainer: Ivan Kucherenko <stysha.72@mail.ru>
+Homepage: https://github.com/KucherenkoIvan/thinkpol-tray
+Depends: desktop-file-utils, libadwaita-1-0 (>= 1.5), libc6 (>= 2.39), libgtk-4-1 (>= 4.14), login (<< 1:4.16) | util-linux-extra, passwd, pkexec, systemd
+Section: net
+Priority: optional
+Description: thinkpol, a self-hosted VPN
+ The app and the service that it controls.

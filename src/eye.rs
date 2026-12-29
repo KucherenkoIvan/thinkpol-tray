@@ -1,5 +1,5 @@
-//! The eye of `src/mac/eye.rs` as pixels: for the taskbar, the window's tile
-//! and the app's icon. The same box, 20 wide and high, whose y runs down.
+//! The eye of `src/mac/eye.rs` as pixels, for Windows and Linux: for the panel, the
+//! window's tile and the app's icon. The same box, 20 wide and high, whose y runs down.
 //! Every shape is its distance from a point, below 0 inside, which gives soft
 //! edges at any size.
 

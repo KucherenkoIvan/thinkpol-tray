@@ -2,7 +2,7 @@
 //! WinUI's own files beside the program.
 
 #[allow(dead_code)]
-#[path = "src/win/eye.rs"]
+#[path = "src/eye.rs"]
 mod eye;
 /// What the eye's drawing needs of the app's model.
 #[allow(dead_code)]

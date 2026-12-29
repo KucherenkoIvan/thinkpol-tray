@@ -3,7 +3,6 @@
 //! is closed, because WinUI stays in memory once it has been loaded.
 
 mod bar;
-pub mod eye;
 mod install;
 mod mailbox;
 mod pane;
