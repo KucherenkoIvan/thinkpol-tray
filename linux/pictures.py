@@ -75,12 +75,12 @@ def click(x, y):
     shell(
         "const seat = imports.gi.Clutter.get_default_backend().get_default_seat();"
         "global.pointer ??= seat.create_virtual_device(imports.gi.Clutter.InputDeviceType.POINTER_DEVICE);"
-        f"global.pointer.notify_absolute_motion(global.get_current_time() * 1000, {x}, {y}); true"
+        f"global.pointer.notify_absolute_motion(imports.gi.GLib.get_monotonic_time(), {x}, {y}); true"
     )
     time.sleep(0.3)
     for state in ("PRESSED", "RELEASED"):
         shell(
-            f"global.pointer.notify_button(global.get_current_time() * 1000, 1, imports.gi.Clutter.ButtonState.{state}); true"
+            f"global.pointer.notify_button(imports.gi.GLib.get_monotonic_time(), 1, imports.gi.Clutter.ButtonState.{state}); true"
         )
         time.sleep(0.1)
 

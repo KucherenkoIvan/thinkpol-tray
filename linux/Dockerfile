@@ -13,9 +13,9 @@ RUN curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --component 
 # Ubuntu's own desktop on a screen that isn't there, for linux/pictures.py.
 FROM ubuntu:$UBUNTU AS desktop
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        dbus-user-session dconf-cli fonts-ubuntu gir1.2-gtk-4.0 gnome-shell gnome-shell-extension-appindicator \
-        gsettings-ubuntu-schemas libadwaita-1-0 libgl1-mesa-dri python3-gi ubuntu-session \
-        ubuntu-wallpapers xdg-desktop-portal-gnome yaru-theme-gnome-shell yaru-theme-gtk yaru-theme-icon \
+        adwaita-icon-theme dbus-user-session dconf-cli fonts-ubuntu gir1.2-gtk-4.0 gnome-shell gnome-shell-extension-appindicator \
+        gsettings-ubuntu-schemas libadwaita-1-0 libgl1-mesa-dri librsvg2-common python3-gi \
+        ubuntu-session ubuntu-settings ubuntu-wallpapers xdg-desktop-portal-gnome yaru-theme-gnome-shell yaru-theme-gtk yaru-theme-icon \
     && rm -rf /var/lib/apt/lists/*
 RUN useradd -m member
 USER member

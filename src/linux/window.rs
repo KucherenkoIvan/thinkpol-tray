@@ -43,8 +43,13 @@ pub struct Window {
     moving: RefCell<Option<gtk::TickCallbackId>>,
 }
 
-/// The button's padding would put the space's name out of line with what is under it.
-const STYLE: &str = "menubutton.space { margin-left: -10px; }";
+/// These buttons' padding would put what they say out of line with what is under it or
+/// over it, and the lists in the rows beside them aren't bold.
+const STYLE: &str = "
+menubutton.space { margin-left: -10px; }
+menubutton.transports { margin-right: -10px; }
+menubutton.transports label { font-weight: normal; }
+";
 
 /// The keys and the style, for every window that the app opens.
 pub fn set_up(application: &adw::Application) {
@@ -280,7 +285,7 @@ impl Rows {
         words.append(&says);
         let spinner = gtk::Spinner::builder().valign(gtk::Align::Center).build();
         named(&spinner, "Refreshing");
-        let head = gtk::Box::builder().spacing(12).margin_start(2).margin_end(12).build();
+        let head = gtk::Box::builder().spacing(12).margin_end(14).build();
         head.append(tile);
         head.append(&words);
         head.append(&spinner);
@@ -316,7 +321,7 @@ impl Rows {
 
     /// The refusal and the problems, where there are any.
     fn lines(&mut self) {
-        let group = adw::PreferencesGroup::new();
+        let group = adw::PreferencesGroup::builder().visible(false).build();
         self.all.append(&group);
         let shown: RefCell<Vec<(String, bool, adw::ActionRow)>> = RefCell::default();
         self.part(move |look| {
@@ -486,10 +491,9 @@ impl Rows {
         });
         let popover = gtk::Popover::builder().child(&list).css_classes(["menu"]).width_request(200).build();
         let says = label("", &[]);
-        says.set_width_chars(14);
-        says.set_max_width_chars(14);
+        says.set_max_width_chars(20);
         let button = gtk::MenuButton::builder().child(&says).always_show_arrow(true).popover(&popover);
-        let button = button.has_frame(false).valign(gtk::Align::Center).build();
+        let button = button.has_frame(false).valign(gtk::Align::Center).css_classes(["transports"]).build();
         let (opens, name) = (button.clone(), name.to_owned());
         self.of_space(move |controls| {
             let node = &controls.entry_nodes[i];
