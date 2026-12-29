@@ -5,7 +5,9 @@ mod tray;
 mod window;
 
 use std::cell::{Cell, OnceCell, RefCell};
-use std::path::PathBuf;
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::rc::Rc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -14,14 +16,20 @@ use gtk::{gio, glib};
 use tokio::runtime::Handle;
 
 use crate::app::{Desktop, Question, Yes};
-use crate::model::{Answer, Ask, Look, Motion, Notice, clean};
+use crate::model::{Answer, Ask, Look, Motion, Notice, Page, clean};
 use tray::Tray;
 use window::Window;
 
 /// What the desktop has the app by: its file's name, its icon's, and its name on the bus.
 const ID: &str = "org.thinkpol.app";
+/// Its members may use the service.
+const GROUP: &str = "thinkpol";
 /// How a join link begins.
 pub const LINKS: &str = "thinkpol:";
+/// Another run of the installed app, with the link that waits for its form.
+const AGAIN: &str = r#"/usr/bin/thinkpol-tray ${THINKPOL_LINK:+"$THINKPOL_LINK"} &"#;
+/// The window opens with what the service answers, but doesn't wait longer for it.
+const OPENS_AFTER: Duration = Duration::from_millis(500);
 
 pub struct Options {
     pub socket: PathBuf,
@@ -80,6 +88,10 @@ pub fn run(options: Options, calls: Handle) {
             Some(link) => app().link_opened(link),
             None => app().reopen(),
         }
+        // An update has put another app there.
+        if std::env::current_exe().is_ok_and(|exe| exe.to_string_lossy().ends_with(" (deleted)") && installed()) {
+            run_again(Command::new("/bin/sh").arg("-c"));
+        }
         glib::ExitCode::SUCCESS
     });
     application.run();
@@ -94,6 +106,9 @@ impl Desktop for Linux {
         self.tray.show(look);
         if let Some(window) = self.window() {
             window.show(look, motion);
+            if look.page != Page::Nothing && !window.window.is_visible() {
+                window.window.present();
+            }
         }
     }
 
@@ -104,7 +119,13 @@ impl Desktop for Linux {
             window
         });
         window.show(look, None);
-        window.window.present();
+        if look.page != Page::Nothing || window.window.is_visible() {
+            return window.window.present();
+        }
+        let window = Rc::downgrade(&window);
+        glib::timeout_add_local_once(OPENS_AFTER, move || {
+            window.upgrade().inspect(|window| window.window.present());
+        });
     }
 
     fn close_window(&self) {
@@ -140,8 +161,16 @@ impl Desktop for Linux {
     }
 
     fn ask(&self, ask: Ask) {
-        // TP-443: polkit's question comes with the package.
-        Linux::post(move |app| app.answered(ask, Answer::Failed));
+        std::thread::spawn(move || {
+            let answer = allow();
+            Linux::post(move |app| {
+                if answer == Answer::Allowed {
+                    // A login that is older than the group's new member gets the group this way only.
+                    run_again(Command::new("/usr/bin/sg").args([GROUP, "-c"]));
+                }
+                app.answered(ask, if answer == Answer::Cancelled { answer } else { Answer::Failed });
+            });
+        });
     }
 
     fn tell(&self, notice: Notice) {
@@ -170,6 +199,35 @@ impl Linux {
     fn window(&self) -> Option<Rc<Window>> {
         self.window.borrow().clone()
     }
+}
+
+/// Has the system ask for an administrator, unless the user is in the group already.
+fn allow() -> Answer {
+    let in_group = || {
+        let groups = Command::new("/usr/bin/id").arg("-nG").arg(glib::user_name()).output();
+        groups.is_ok_and(|out| String::from_utf8_lossy(&out.stdout).split_whitespace().any(|name| name == GROUP))
+    };
+    if in_group() {
+        return Answer::Allowed;
+    }
+    let asked = Command::new("/usr/bin/pkexec").arg("/usr/lib/thinkpol/allow-user").stdin(Stdio::null()).status();
+    match asked.ok().and_then(|status| status.code()) {
+        Some(0) if in_group() => Answer::Allowed,
+        Some(126) => Answer::Cancelled,
+        _ => Answer::Failed,
+    }
+}
+
+/// Ends this run for another one, and returns only if it can't. The other is a process
+/// of its own: GNOME's extension would take the eye of this one for the old.
+fn run_again(through: &mut Command) {
+    let link = app().model.borrow().link.clone().unwrap_or_default();
+    let error = through.arg(AGAIN).env("THINKPOL_LINK", link).exec();
+    eprintln!("running again: {error}");
+}
+
+fn installed() -> bool {
+    Path::new("/usr/bin/thinkpol-tray").exists()
 }
 
 fn told_file() -> PathBuf {

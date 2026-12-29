@@ -44,13 +44,17 @@ pub struct Window {
 
 /// These buttons' padding would put what they say out of line with what is under it or
 /// over it, and the lists in the rows beside them aren't bold. A row's
-/// second line is quiet as a whole, and with it the dot that says how a link does.
+/// second line is quiet as a whole, and with it the dot that says how a link does. The
+/// rows are lower than libadwaita's 50, and grow with the text all the same.
 const STYLE: &str = "
 menubutton.space { margin-left: -10px; }
 menubutton.space > button { min-height: 0; padding-top: 2px; padding-bottom: 2px; }
 menubutton.transports { margin-right: -10px; }
 menubutton.transports label { font-weight: normal; }
 row.node .subtitle { opacity: 1; }
+list.boxed-list > row > box.header { min-height: 40px; }
+list.boxed-list > row > box.header > box.title { margin-top: 2px; margin-bottom: 2px; border-spacing: 0; }
+preferencesgroup > box > box.header:not(.single-line) { margin-bottom: 0; }
 ";
 
 /// The keys and the style, for every window that the app opens.
@@ -81,7 +85,7 @@ impl Window {
         more.append(Some("Quit thinkpol"), Some("win.quit"));
         let more = gtk::MenuButton::builder().icon_name("open-menu-symbolic").menu_model(&more).primary(true);
         header.pack_end(&more.tooltip_text("Menu").build());
-        let page = adw::Bin::builder().margin_start(16).margin_end(16).margin_top(6).margin_bottom(20).build();
+        let page = adw::Bin::builder().margin_start(16).margin_end(16).margin_top(0).margin_bottom(14).build();
         let scrolled = gtk::ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::Never)
             .propagate_natural_height(true)
@@ -172,7 +176,7 @@ impl Window {
     }
 
     fn make(&self, look: &Look) {
-        let mut rows = Rows { all: gtk::Box::new(gtk::Orientation::Vertical, 18), parts: vec![] };
+        let mut rows = Rows { all: gtk::Box::new(gtk::Orientation::Vertical, 12), parts: vec![] };
         let tile = gtk::Image::builder().pixel_size(TILE).build();
         if !matches!(look.page, Page::Join { .. } | Page::Joining { .. }) {
             rows.head(look, &tile);

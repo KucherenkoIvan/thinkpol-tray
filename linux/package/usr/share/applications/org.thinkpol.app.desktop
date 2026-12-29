@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=thinkpol
+Comment=VPN
+Exec=/usr/bin/thinkpol-tray %u
+Icon=org.thinkpol.app
+Categories=Network;
+MimeType=x-scheme-handler/thinkpol;
+StartupNotify=true

@@ -77,8 +77,8 @@ pub async fn watch(socket: &Path, interval: Duration, show: impl Fn(Result<Statu
         if !refused || refused_before {
             show(Err(failure));
         }
+        sleep(if refused && refused_before { REFUSED_RETRY_AFTER } else { RETRY_AFTER }).await;
         refused_before = refused;
-        sleep(if refused { REFUSED_RETRY_AFTER } else { RETRY_AFTER }).await;
     }
 }
 
