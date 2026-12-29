@@ -25,6 +25,7 @@ package() {
 }
 runs() { cmp -s /usr/lib/thinkpol/thinkpol /usr/local/bin/thinkpol && systemctl is-active -q thinkpol && answers; }
 
+until [ -S /run/dbus/system_bus_socket ]; do sleep 0.2; done
 systemctl is-system-running --wait > /dev/null || true
 apt update
 

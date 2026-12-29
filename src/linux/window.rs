@@ -179,7 +179,7 @@ impl Window {
     }
 
     fn make(&self, look: &Look) {
-        let mut rows = Rows { all: gtk::Box::new(gtk::Orientation::Vertical, 12), parts: vec![] };
+        let mut rows = Rows { all: gtk::Box::new(gtk::Orientation::Vertical, 8), parts: vec![] };
         let tile = gtk::Image::builder().pixel_size(TILE).build();
         if !matches!(look.page, Page::Join { .. } | Page::Joining { .. }) {
             rows.head(look, &tile);
