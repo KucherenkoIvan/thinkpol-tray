@@ -755,7 +755,7 @@ impl Model {
         };
         let failure = match join.failure() {
             _ if matches!(page, Page::Join { .. }) => None,
-            JoinFailure::Unreachable => Some("The other computer doesn’t answer"),
+            JoinFailure::Unreachable => Some("Can’t reach the space"),
             JoinFailure::NoMap => Some("The space’s map doesn’t come"),
             JoinFailure::Unspecified => None,
         };
