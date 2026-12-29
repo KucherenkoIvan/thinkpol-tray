@@ -96,6 +96,7 @@ def main():
     os.makedirs(SOCKETS, exist_ok=True)
     # Ubuntu's own settings go by it.
     os.environ["XDG_CURRENT_DESKTOP"] = "ubuntu:GNOME"
+    subprocess.run(["dbus-update-activation-environment", "XDG_CURRENT_DESKTOP"], check=True)
     interface = "org.gnome.desktop.interface"
     settings(interface, "color-scheme", "prefer-dark" if LOOK == "dark" else "default")
     settings(interface, "gtk-theme", "Yaru-dark" if LOOK == "dark" else "Yaru")

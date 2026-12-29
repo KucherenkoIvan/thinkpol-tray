@@ -109,13 +109,13 @@ impl Tray {
             }
         }
         self.bus.replace(Some(bus.clone()));
-        let ours = bus.unique_name();
         gio::bus_watch_name_on_connection(
             bus,
             WATCHER,
             gio::BusNameWatcherFlags::NONE,
-            move |bus, _, _| {
-                let item = Some((ours.as_ref().map(|name| name.as_str()).unwrap_or_default(),).to_variant());
+            |bus, _, _| {
+                // By the app's name: GNOME's extension also finds it by that, and would show two.
+                let item = Some((super::ID,).to_variant());
                 let flags = gio::DBusCallFlags::NONE;
                 let (path, method) = ("/StatusNotifierWatcher", "RegisterStatusNotifierItem");
                 let nobody_waits = gio::Cancellable::NONE;
