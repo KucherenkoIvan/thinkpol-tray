@@ -43,8 +43,16 @@ pub struct Window {
     moving: RefCell<Option<gtk::TickCallbackId>>,
 }
 
-/// The keys, for every window that the app opens.
+/// The button's padding would put the space's name out of line with what is under it.
+const STYLE: &str = "menubutton.space { margin-left: -10px; }";
+
+/// The keys and the style, for every window that the app opens.
 pub fn set_up(application: &adw::Application) {
+    let style = gtk::CssProvider::new();
+    style.load_from_string(STYLE);
+    if let Some(display) = gdk::Display::default() {
+        gtk::style_context_add_provider_for_display(&display, &style, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+    }
     application.set_accels_for_action("win.refresh", &["F5", "<Control>r"]);
     application.set_accels_for_action("window.close", &["<Control>w"]);
     application.set_accels_for_action("win.quit", &["<Control>q"]);
@@ -258,8 +266,7 @@ impl Rows {
             title.clone().upcast()
         } else {
             let button = gtk::MenuButton::builder().child(&title).always_show_arrow(true).has_frame(false);
-            // Its padding would put the name out of line with the one under it.
-            let button = button.halign(gtk::Align::Start).margin_start(-10).build();
+            let button = button.halign(gtk::Align::Start).css_classes(["space"]).build();
             open_spaces(&button, look);
             named(&button, &format!("Space: {}", clean(&look.title)));
             button.upcast()
