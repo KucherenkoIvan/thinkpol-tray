@@ -102,6 +102,11 @@ def main():
     settings("org.gnome.shell", "welcome-dialog-last-shown-version", "999")
     size = "x".join(map(str, SCREEN))
     log = open(os.path.join(FOLDER, f"log-{LOOK}.txt"), "w")
+    # The shell wants a system bus, though nothing has to be on it.
+    system = f"unix:path={SOCKETS}/system"
+    subprocess.Popen(["dbus-daemon", "--session", "--nofork", f"--address={system}"], stdout=log, stderr=log)
+    until("the system bus is up", lambda: os.path.exists(f"{SOCKETS}/system"))
+    os.environ["DBUS_SYSTEM_BUS_ADDRESS"] = system
     shell_runs = subprocess.Popen(
         ["gnome-shell", "--headless", "--unsafe-mode", "--mode=ubuntu", "--wayland", "--no-x11", "--virtual-monitor", size],
         stdout=log,
