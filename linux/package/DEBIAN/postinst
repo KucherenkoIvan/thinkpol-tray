@@ -4,11 +4,13 @@
 set -e
 new=/usr/lib/thinkpol/thinkpol
 installed=/usr/local/bin/thinkpol
+record=/usr/local/bin/.thinkpol.update.lock
 case "$1" in
 configure | abort-remove)
     # After an update that was cut off with its thinkpol in place, the next one refuses.
-    if [ -s /usr/local/bin/.thinkpol.update.lock ]; then
-        $new service update -rollback || true
+    # This fails too while that one still runs.
+    if [ -s $record ] && [ -e /etc/systemd/system/thinkpol.service ] && [ -e $installed ]; then
+        $new service update -rollback || [ ! -s $record ]
     fi
     if [ -e /etc/systemd/system/thinkpol.service ] && [ -e $installed ] && ! cmp -s $new $installed; then
         $new service update $new

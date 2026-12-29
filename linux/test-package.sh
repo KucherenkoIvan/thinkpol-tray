@@ -54,9 +54,15 @@ dpkg -i /root/3.deb > /root/log 2>&1 &
 timeout 60 sh -c "while [ \"\$(sha256sum < /usr/local/bin/thinkpol)\" = '$old' ]; do sleep 0.02; done"
 pkill -9 -f 'dpkg|postinst|service (update|install)' || true
 wait || true
-[ -s /usr/local/bin/.thinkpol.update.lock ]
+record=/usr/local/bin/.thinkpol.update.lock
+[ -s $record ]
+# What still runs of it holds the record.
+fails flock $record dpkg --configure -a
+[ -s $record ]
+flock $record true
 dpkg --configure -a > /root/log 2>&1 || { cat /root/log; exit 1; }
 runs
+[ ! -s $record ]
 stays
 
 says "one whose thinkpol can't be installed"
