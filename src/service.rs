@@ -183,11 +183,12 @@ pub async fn start(start_socket: &Path, socket: &Path) -> Result<(), Failure> {
 /// Whether the app that the system opened at a login stays: with "Connect at start" on, and
 /// where a service that this user has doesn't answer, which they should see.
 pub async fn stays_at_login(start_socket: &Path, socket: &Path) -> bool {
+    let mut refused = false;
     let answer = async {
         loop {
-            let status = ask::<api::GetStatusResponse>(socket, "GetStatus", &api::GetStatusRequest {}).await;
-            if let Ok(answer) = status {
-                return answer.status.unwrap_or_default().connect_on_boot;
+            match ask::<api::GetStatusResponse>(socket, "GetStatus", &api::GetStatusRequest {}).await {
+                Ok(answer) => return answer.status.unwrap_or_default().connect_on_boot,
+                Err(failure) => refused = failure == Failure::NotInGroup,
             }
             // On its way up the service may refuse its own group too, which this doesn't.
             if let Err(Failure::NotInstalled | Failure::NotInGroup) = start(start_socket, socket).await {
@@ -196,7 +197,7 @@ pub async fn stays_at_login(start_socket: &Path, socket: &Path) -> bool {
             sleep(RETRY_AFTER).await;
         }
     };
-    timeout(LOGIN_TIMEOUT, answer).await.unwrap_or(true)
+    timeout(LOGIN_TIMEOUT, answer).await.unwrap_or(!refused)
 }
 
 async fn taking_connections(socket: &Path) {

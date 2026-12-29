@@ -261,6 +261,11 @@ fn at_a_login_a_service_that_is_down_is_started_until_it_answers() {
         let _starts = start_socket(&start_at, "no config\n", || {});
         let never = folder.0.join("never.sock");
         assert!(stays_at_login(&start_at, &never).await, "nobody sees that it doesn't start");
+
+        // Who may start it isn't always who may use it.
+        stand_in("not in group").serve(&socket);
+        let _starts = start_socket(&start_at, "ok", || {});
+        assert!(!stays_at_login(&start_at, &socket).await, "it stays for a user who is refused");
     });
 }
 

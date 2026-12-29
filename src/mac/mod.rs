@@ -282,6 +282,8 @@ pub fn run(options: Options, calls: Handle) {
     let application = NSApplication::sharedApplication(mtm);
     application.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
     application.setMainMenu(Some(&edit_menu(mtm)));
+    // Among the windows that macOS opens again it would come with its own; [login] is the way.
+    application.disableRelaunchOnLogin();
     let Options { socket, start_socket, .. } = options;
     let mac = Mac {
         mtm,
