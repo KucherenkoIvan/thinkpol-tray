@@ -31,6 +31,8 @@ const START_TIMEOUT: Duration = Duration::from_secs(20);
 /// After this the start socket is asked once more: a start that came while the
 /// service was still ending is answered "ok" and lost.
 const START_AGAIN_AFTER: Duration = Duration::from_secs(3);
+/// After a login, in which a slow disk's service may miss the system's limit and be started again.
+const LOGIN_TIMEOUT: Duration = Duration::from_secs(120);
 /// An administrator may add the user meanwhile.
 const REFUSED_RETRY_AFTER: Duration = Duration::from_secs(10);
 const MAX_MESSAGE: usize = 4 << 20;
@@ -176,6 +178,26 @@ pub async fn start(start_socket: &Path, socket: &Path) -> Result<(), Failure> {
         Ok(())
     };
     timeout(START_TIMEOUT, start).await.unwrap_or(Err(Failure::NotStarting(String::new())))
+}
+
+/// Whether the app that the system opened at a login stays: with "Connect at start" on, and
+/// where a service that this user has doesn't answer, which they should see.
+pub async fn stays_at_login(start_socket: &Path, socket: &Path) -> bool {
+    let mut refused = false;
+    let answer = async {
+        loop {
+            match ask::<api::GetStatusResponse>(socket, "GetStatus", &api::GetStatusRequest {}).await {
+                Ok(answer) => return answer.status.unwrap_or_default().connect_on_boot,
+                Err(failure) => refused = failure == Failure::NotInGroup,
+            }
+            // On its way up the service may refuse its own group too, which this doesn't.
+            if let Err(Failure::NotInstalled | Failure::NotInGroup) = start(start_socket, socket).await {
+                return false;
+            }
+            sleep(RETRY_AFTER).await;
+        }
+    };
+    timeout(LOGIN_TIMEOUT, answer).await.unwrap_or(!refused)
 }
 
 async fn taking_connections(socket: &Path) {

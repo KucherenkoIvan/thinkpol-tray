@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=thinkpol
+Comment=VPN
+Exec=/usr/bin/thinkpol-tray --login
+Icon=org.thinkpol.app

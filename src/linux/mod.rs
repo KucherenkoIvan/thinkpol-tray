@@ -17,6 +17,7 @@ use tokio::runtime::Handle;
 
 use crate::app::{Desktop, Question, Yes};
 use crate::model::{Answer, Look, Motion, Notice, Page, clean};
+use crate::service;
 use tray::Tray;
 use window::Window;
 
@@ -26,19 +27,26 @@ const ID: &str = "org.thinkpol.app";
 const GROUP: &str = "thinkpol";
 /// How a join link begins.
 pub const LINKS: &str = "thinkpol:";
-/// Another run of the installed app, with the link that waits for its form.
-const AGAIN: &str = r#"/usr/bin/thinkpol-tray ${THINKPOL_LINK:+"$THINKPOL_LINK"} &"#;
+pub const LOGIN: &str = "--login";
+/// Another run of the installed app, with the link that waits for its form or with [LOGIN].
+const AGAIN: &str = r#"/usr/bin/thinkpol-tray ${THINKPOL_ARGUMENT:+"$THINKPOL_ARGUMENT"} &"#;
 /// The window opens with what the service answers, but doesn't wait longer for it.
 const OPENS_AFTER: Duration = Duration::from_millis(500);
 
 pub struct Options {
     pub socket: PathBuf,
     pub start_socket: PathBuf,
+    /// The system opened it, at a login.
+    pub login: bool,
 }
 
 impl Default for Options {
     fn default() -> Options {
-        Options { socket: "/run/thinkpol-api/api.sock".into(), start_socket: "/run/thinkpol-start.sock".into() }
+        Options {
+            socket: "/run/thinkpol-api/api.sock".into(),
+            start_socket: "/run/thinkpol-start.sock".into(),
+            login: false,
+        }
     }
 }
 
@@ -68,8 +76,12 @@ pub fn run(options: Options, calls: Handle) {
         && !in_group(None)
         && in_group(Some(glib::user_name()))
     {
-        let link = std::env::args().find(|argument| argument.starts_with(LINKS));
-        run_again(&mut through_group(), link);
+        let argument = std::env::args().find(|argument| argument.starts_with(LINKS) || argument == LOGIN);
+        run_again(&mut through_group(), argument);
+    }
+    // Before it is the app, so that nobody's link goes to a run that then ends.
+    if options.login && !calls.block_on(service::stays_at_login(&options.start_socket, &options.socket)) {
+        return;
     }
     let application =
         adw::Application::builder().application_id(ID).flags(gio::ApplicationFlags::HANDLES_COMMAND_LINE).build();
@@ -92,7 +104,14 @@ pub fn run(options: Options, calls: Handle) {
     });
     application.connect_command_line(|_, line| {
         let mut arguments = line.arguments().into_iter().filter_map(|argument| argument.into_string().ok());
-        match arguments.find(|argument| argument.starts_with(LINKS)) {
+        match arguments.find(|argument| argument.starts_with(LINKS) || argument == LOGIN) {
+            Some(argument) if argument == LOGIN => {
+                // The one that is there already needs nothing.
+                if !line.is_remote() {
+                    app().stay();
+                }
+                return glib::ExitCode::SUCCESS;
+            }
             Some(link) => app().link_opened(link),
             None => app().reopen(),
         }
@@ -253,8 +272,8 @@ fn allow() -> Answer {
 
 /// Ends this run for another one, and returns only if it can't. The other is a process
 /// of its own: GNOME's extension would take the eye of this one for the old.
-fn run_again(through: &mut Command, link: Option<String>) {
-    let error = through.env("THINKPOL_LINK", link.unwrap_or_default()).exec();
+fn run_again(through: &mut Command, argument: Option<String>) {
+    let error = through.env("THINKPOL_ARGUMENT", argument.unwrap_or_default()).exec();
     eprintln!("running again: {error}");
 }
 

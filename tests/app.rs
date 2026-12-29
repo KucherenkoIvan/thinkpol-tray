@@ -2,9 +2,9 @@
 
 mod standin;
 
-use std::cell::{OnceCell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, mpsc};
+use std::sync::{Mutex, MutexGuard, mpsc};
 use std::time::{Duration, SystemTime};
 use thinkpol_tray::{app, menu, model, service};
 
@@ -25,9 +25,12 @@ struct Noted {
     goes: RefCell<Vec<Option<Going>>>,
     open: OnceCell<()>,
     file: OnceCell<PathBuf>,
+    at_login: Cell<Option<bool>>,
+    ended: Cell<bool>,
 }
 
-/// The one test's, since there is one queue.
+/// One test's at a time, since there is one queue.
+static ONE: Mutex<()> = Mutex::new(());
 static WORK: Mutex<Option<mpsc::Sender<Work>>> = Mutex::new(None);
 
 impl Desktop for Noted {
@@ -67,7 +70,12 @@ impl Desktop for Noted {
         Some(SystemTime::now())
     }
     fn keep_kill_switch_told(_: SystemTime) {}
-    fn end(&self) {}
+    fn open_at_login(&self, on: bool) {
+        self.at_login.set(Some(on));
+    }
+    fn end(&self) {
+        self.ended.set(true);
+    }
 }
 
 struct Running {
@@ -76,11 +84,20 @@ struct Running {
     work: mpsc::Receiver<Work>,
     folder: PathBuf,
     _runtime: tokio::runtime::Runtime,
+    _one: MutexGuard<'static, ()>,
 }
 
 impl Running {
-    /// The app with its window open, and a service that comes back when a call has ended it.
+    /// The app with its window open.
     fn new(name: &str) -> Running {
+        let running = Running::closed(name);
+        running.app.open_window();
+        running
+    }
+
+    /// The app before it does anything, and a service that comes back when a call has ended it.
+    fn closed(name: &str) -> Running {
+        let one = ONE.lock().unwrap_or_else(|failed| failed.into_inner());
         let folder = std::env::temp_dir().join(format!("tray-app-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         let socket = if cfg!(windows) { r"\\.\pipe\tray-app".into() } else { folder.join("api.sock") };
@@ -96,15 +113,17 @@ impl Running {
         let (send, work) = mpsc::channel();
         WORK.lock().unwrap().replace(send);
         let app = App::new(Noted::default(), socket, folder.join("start.sock"), runtime.handle().clone());
-        app.open_window();
-        Running { app, service, work, folder, _runtime: runtime }
+        Running { app, service, work, folder, _runtime: runtime, _one: one }
+    }
+
+    fn next(&self) -> Work {
+        self.work.recv_timeout(Duration::from_secs(20)).expect("it gets there")
     }
 
     /// Does what is posted until the look is as wanted.
     fn until(&self, wanted: impl Fn(&Look) -> bool) -> Look {
         while !self.app.with_look(&wanted) {
-            let work = self.work.recv_timeout(Duration::from_secs(20)).expect("it gets there");
-            work(&self.app);
+            self.next()(&self.app);
         }
         self.app.with_look(Look::clone)
     }
@@ -219,4 +238,36 @@ fn a_member_goes_between_their_spaces_and_joins_a_third() {
     app.command(Command::Report);
     running.until(|_| app.desktop.file.get().is_some());
     assert!(app.desktop.file.get().unwrap().ends_with("report.txt"));
+}
+
+#[test]
+fn opened_at_a_login_it_stays_without_a_window_or_ends_unseen() {
+    let on = Running::closed("connected");
+    on.app.stay_or_end();
+    on.until(|look| matches!(look.page, Page::Space(_)));
+    assert!(!on.app.desktop.window_shows() && !on.app.desktop.ended.get());
+    assert_eq!(on.app.desktop.at_login.get(), Some(true));
+    // Turned off now, it is only for the next login.
+    on.app.act(service::Action::ConnectOnBoot(false));
+    while on.app.desktop.at_login.get() != Some(false) {
+        on.next()(&on.app);
+    }
+    assert!(!on.app.desktop.ended.get());
+    drop(on);
+
+    let off = Running::closed("connected");
+    off.service.change(|s| s.status.connect_on_boot = false);
+    off.app.stay_or_end();
+    off.next()(&off.app);
+    assert!(off.app.desktop.ended.get() && off.app.desktop.looks.borrow().is_empty());
+    assert_eq!(off.app.desktop.at_login.get(), Some(false), "it opens at the next login too");
+
+    // Somebody opens a link before it has ended.
+    off.app.desktop.ended.set(false);
+    off.app.stay_or_end();
+    let answer = off.next();
+    off.app.link_opened("thinkpol://join/x".into());
+    answer(&off.app);
+    assert!(off.app.desktop.window_shows() && !off.app.desktop.ended.get());
+    off.until(|look| look.in_window().page == Page::Join { has_link: true });
 }

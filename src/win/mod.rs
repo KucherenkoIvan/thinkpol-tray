@@ -31,6 +31,8 @@ pub struct Options {
     /// The service's name, for Windows to start it by.
     pub start_socket: PathBuf,
     pub link: Option<String>,
+    /// The system opened it, at a login.
+    pub login: bool,
     /// This is the window's run.
     pub window: bool,
     /// Windows' settings have it remove thinkpol.
@@ -43,6 +45,7 @@ impl Default for Options {
             socket: r"\\.\pipe\ProtectedPrefix\Administrators\thinkpol\api".into(),
             start_socket: "thinkpol".into(),
             link: None,
+            login: false,
             window: false,
             uninstall: false,
         }

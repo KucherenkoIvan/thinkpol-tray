@@ -5,6 +5,7 @@ mod allow;
 mod bar;
 mod controls;
 pub mod eye;
+mod login;
 mod notify;
 mod picker;
 #[cfg(debug_assertions)]
@@ -91,8 +92,11 @@ define_class!(
         fn launched(&self, _: &NSNotification) {
             notify::answer_with(ProtocolObject::from_ref(self));
             let app = app();
-            let _ = app.desktop.bar.set(Bar::new(self.mtm()));
-            app.open_window();
+            if login::opened() {
+                app.stay_or_end()
+            } else {
+                app.open_window()
+            }
             #[cfg(debug_assertions)]
             if let Some(shot) = &app.desktop.shot {
                 shot.take(&app);
@@ -141,7 +145,8 @@ impl Desktop for Mac {
     }
 
     fn show(&self, look: &Look, motion: Option<Motion>) {
-        self.bar(|bar| bar.show(look, motion));
+        // Not before the app is known to stay.
+        self.bar.get_or_init(|| Bar::new(self.mtm)).show(look, motion);
         if let Some(window) = self.window() {
             window.show(look, motion);
         }
@@ -187,6 +192,10 @@ impl Desktop for Mac {
 
     fn tell(&self, notice: Notice) {
         notify::tell(notice);
+    }
+
+    fn open_at_login(&self, on: bool) {
+        login::set(on);
     }
 
     fn show_file(&self, path: &Path) {
@@ -273,6 +282,8 @@ pub fn run(options: Options, calls: Handle) {
     let application = NSApplication::sharedApplication(mtm);
     application.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
     application.setMainMenu(Some(&edit_menu(mtm)));
+    // Among the windows that macOS opens again it would come with its own; [login] is the way.
+    application.disableRelaunchOnLogin();
     let Options { socket, start_socket, .. } = options;
     let mac = Mac {
         mtm,

@@ -210,7 +210,7 @@ impl State {
     /// Takes a call, returning the code it is refused with.
     fn act(&mut self, method: &str, message: &[u8]) -> Option<String> {
         match method {
-            "WatchStatus" => return None,
+            "GetStatus" | "WatchStatus" => return None,
             "WatchJoin" => return self.join.is_none().then(|| "not_joining".into()),
             _ => {}
         }

@@ -13,7 +13,7 @@ use objc2_user_notifications::{
 
 use crate::model::Notice;
 
-fn bundled() -> bool {
+pub fn bundled() -> bool {
     NSBundle::mainBundle().bundleIdentifier().is_some()
 }
 
@@ -60,6 +60,6 @@ pub fn keep_kill_switch_told(told: SystemTime) {
     }
 }
 
-fn defaults() -> Retained<NSUserDefaults> {
+pub fn defaults() -> Retained<NSUserDefaults> {
     NSUserDefaults::standardUserDefaults()
 }
