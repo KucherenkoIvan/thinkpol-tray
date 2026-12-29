@@ -17,7 +17,6 @@ use crate::model::{Controls, EntryNode, Eye, Link, Look, Motion, Page, THIS_MACH
 use crate::service::Action;
 use crate::service::api::{AddressAction, AddressRule, JoinRequest, Mode, TransportChoice};
 
-const WIDTH: i32 = 440;
 const TILE: i32 = 48;
 const BLUE: u32 = 0x0a_6b_ff;
 const RED: u32 = 0xe5_48_4d;
@@ -44,12 +43,14 @@ pub struct Window {
 }
 
 /// These buttons' padding would put what they say out of line with what is under it or
-/// over it, and the lists in the rows beside them aren't bold.
+/// over it, and the lists in the rows beside them aren't bold. A row's
+/// second line is quiet as a whole, and with it the dot that says how a link does.
 const STYLE: &str = "
 menubutton.space { margin-left: -10px; }
 menubutton.space > button { min-height: 0; padding-top: 2px; padding-bottom: 2px; }
 menubutton.transports { margin-right: -10px; }
 menubutton.transports label { font-weight: normal; }
+row.node .subtitle { opacity: 1; }
 ";
 
 /// The keys and the style, for every window that the app opens.
@@ -62,6 +63,12 @@ pub fn set_up(application: &adw::Application) {
     application.set_accels_for_action("win.refresh", &["F5", "<Control>r"]);
     application.set_accels_for_action("window.close", &["<Control>w"]);
     application.set_accels_for_action("win.quit", &["<Control>q"]);
+}
+
+/// Wider for larger text, though not by as much: it may be a small screen.
+fn width() -> i32 {
+    let text = gtk::Settings::default().map_or(1.0, |settings| f64::from(settings.gtk_xft_dpi()) / 1024.0 / 96.0);
+    (440.0 * (0.4 + 0.6 * text.max(1.0))) as i32
 }
 
 impl Window {
@@ -78,7 +85,13 @@ impl Window {
         let scrolled = gtk::ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::Never)
             .propagate_natural_height(true)
-            .child(&adw::Clamp::builder().maximum_size(560).tightening_threshold(560).child(&page).build())
+            .child(
+                &adw::Clamp::builder()
+                    .maximum_size(width() + 120)
+                    .tightening_threshold(width() + 120)
+                    .child(&page)
+                    .build(),
+            )
             .build();
         let all = adw::ToolbarView::new();
         all.add_top_bar(&header);
@@ -87,7 +100,7 @@ impl Window {
             .application(application)
             .title("thinkpol")
             .icon_name(super::ID)
-            .default_width(WIDTH)
+            .default_width(width())
             .content(&all)
             .build();
         window.connect_close_request(|_| {
@@ -168,7 +181,7 @@ impl Window {
         self.parts.replace(rows.parts);
         self.page.set_child(Some(&rows.all));
         // As high as it asks for from now on.
-        self.window.set_default_size(WIDTH, -1);
+        self.window.set_default_size(width(), -1);
     }
 
     /// The eye on its tile; what moves in it goes on over a change of the words only.
@@ -279,6 +292,7 @@ impl Rows {
         };
         let says = label("", &[]);
         says.set_wrap(true);
+        says.set_ellipsize(pango::EllipsizeMode::None);
         let words =
             gtk::Box::builder().orientation(gtk::Orientation::Vertical).hexpand(true).valign(gtk::Align::Center);
         let words = words.build();
@@ -793,7 +807,7 @@ fn place(at: Option<usize>) -> u32 {
 /// A node's name, for [show_link] to say under it how its link does. The dot's colour takes
 /// markup, so what the service says is escaped.
 fn node(name: &str) -> adw::ActionRow {
-    adw::ActionRow::builder().title(glib::markup_escape_text(&clean(name))).build()
+    adw::ActionRow::builder().title(glib::markup_escape_text(&clean(name))).css_classes(["node"]).build()
 }
 
 fn show_link(row: &adw::ActionRow, link: &Link) {
@@ -803,7 +817,10 @@ fn show_link(row: &adw::ActionRow, link: &Link) {
         Link::Untold(says) => ("", *says),
         Link::Down => (" foreground=\"#e5484d\"", "no answer"),
     };
-    row.set_subtitle(&format!("<span{color}>●</span> {}", glib::markup_escape_text(&clean(says))));
+    row.set_subtitle(&format!(
+        "<span{color}>●</span> <span alpha=\"60%\">{}</span>",
+        glib::markup_escape_text(&clean(says))
+    ));
 }
 
 fn picture(tile: &gtk::Image, eye: Eye, moment: Moment) -> gdk::MemoryTexture {

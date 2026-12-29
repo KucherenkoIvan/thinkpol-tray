@@ -30,6 +30,8 @@ PICTURES = [
     ("no-server-answers", "no server answers", None),
     ("lan", "lan", None),
     ("disconnected", "disconnected", None),
+    ("addresses", "connected", (110, 477)),
+    ("leave", "connected", (110, 938)),
     ("menu", "two spaces", "eye"),
     ("text-200", "two spaces", "text"),
 ]
