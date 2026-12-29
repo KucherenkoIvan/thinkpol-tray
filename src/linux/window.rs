@@ -616,7 +616,10 @@ fn open_addresses() {
     let weak = dialog.downgrade();
     let part = move |look: &Look| {
         let Some(dialog) = weak.upgrade() else { return };
-        let Page::Space(controls) = &look.page else { return drop(dialog.close()) };
+        let Page::Space(controls) = &look.page else {
+            dialog.close();
+            return;
+        };
         let now = Some((controls.rules.clone(), look.failure.clone()));
         if *shown.borrow() == now {
             return;
