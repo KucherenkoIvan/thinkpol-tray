@@ -90,9 +90,8 @@ fn told(told: Told, text: String, from: usize) {
             }
             app.desktop.hand_over();
         }
-        Told::End => app.desktop.end(),
         Told::Goes => app.other_goes(mailbox::told_going(&text)),
-        Told::Refused => {}
+        Told::Refused | Told::End => {}
     }
 }
 

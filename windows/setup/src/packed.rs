@@ -1,5 +1,6 @@
 //! What `windows/pack.py` puts into the setup; empty in any other build.
 
+use std::error::Error;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -23,7 +24,15 @@ impl Unpacked {
         // Fails if there is one.
         fs::create_dir(&folder)?;
         let unpacked = Unpacked(folder);
-        tar::Archive::new(XzReader::new(files, false)).unpack(&unpacked.0)?;
+        tar::Archive::new(XzReader::new(files, false)).unpack(&unpacked.0).map_err(|error| {
+            // It names the file, and what is under it has the system's reason.
+            let (mut says, mut under) = (error.to_string(), error.source());
+            while let Some(why) = under {
+                says += &format!(": {why}");
+                under = why.source();
+            }
+            io::Error::other(says)
+        })?;
         Ok(unpacked)
     }
 }

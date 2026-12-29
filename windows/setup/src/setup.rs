@@ -22,9 +22,10 @@ use crate::packed::{FILES, LIST, Unpacked, has, sha256};
 static ANSWER: OnceLock<Answer> = OnceLock::new();
 
 pub fn run() {
+    let name = wide("thinkpol.setup");
     // SAFETY: the name outlives the call. The mutex goes with this run.
     let another = unsafe {
-        CreateMutexW(null(), 0, wide("thinkpol.setup").as_ptr());
+        CreateMutexW(null(), 0, name.as_ptr());
         GetLastError() == ERROR_ALREADY_EXISTS
     };
     if another {
