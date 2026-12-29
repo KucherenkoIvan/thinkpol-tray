@@ -17,7 +17,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use super::pane::{App, Pane, app};
 use crate::app::{Question, Yes};
 use crate::eye::{self, Moment};
-use crate::menu::{self, ALLOW, Command, INSTALL, Item, SPLIT_TUNNELS};
+use crate::menu::{self, ALLOW, Command, Item, SPLIT_TUNNELS};
 use crate::model::{self, Controls, EntryNode, Eye, Link, Look, Motion, THIS_MACHINE, Tint, clean, machine_name};
 use crate::service::Action;
 use crate::service::api::{AddressAction, AddressRule, JoinRequest, Mode, TransportChoice};
@@ -218,7 +218,9 @@ impl Component for Page {
         let Build { views, height, .. } = page;
         let list =
             StackPanel::new().spacing(SPACE).margin(Thickness::new(MARGIN, 10.0, MARGIN, MARGIN)).children(views);
-        let height = (height + TITLE_BAR + 10.0 + MARGIN).min(highest());
+        // A question is cut off in a window that is lower than it.
+        let least = if self.dialog.is_some() { QUESTION } else { 0.0 };
+        let height = (height + TITLE_BAR + 10.0 + MARGIN).max(least).min(highest());
 
         context.on_color_scheme(context.callback(|scheme| Message::Dark(scheme == ColorScheme::Dark)));
         let visuals = WindowVisuals::new().backdrop(SystemBackdrop::Mica).maximizable(false);
@@ -241,6 +243,7 @@ impl Component for Page {
 const F5: VirtualKey = VirtualKey(0x74);
 const SPACE: f64 = 3.0;
 const TITLE_BAR: f64 = 48.0;
+const QUESTION: f64 = 340.0;
 
 impl Page {
     fn look_changed(&mut self, look: &Look) {
@@ -300,7 +303,6 @@ impl Page {
         };
         let control: View = match &look.page {
             model::Page::NotAllowed => does(ALLOW, Command::Allow),
-            model::Page::NotInstalled => does(INSTALL, Command::Install),
             model::Page::Space(controls) => switch(context, "Connected", controls.on, |on| {
                 Message::Act(if on { Action::Connect } else { Action::Disconnect })
             })

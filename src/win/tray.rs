@@ -12,14 +12,13 @@ use std::time::SystemTime;
 use tokio::runtime::Handle;
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::System::Threading::*;
-use windows_sys::Win32::UI::Controls::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 use super::bar::Bar;
 use super::mailbox::{self, Reader, Told};
-use super::{Options, install, shown, wide};
+use super::{Options, administrator, dialog, wide};
 use crate::app::{Desktop, Question, Yes};
-use crate::model::{Ask, Going, Look, Motion, Notice};
+use crate::model::{Going, Look, Motion, Notice};
 
 type App = crate::app::App<Tray>;
 
@@ -52,12 +51,9 @@ pub fn run(options: Options, calls: Handle) {
     let one = unsafe { CreateMutexW(null(), 0, wide("thinkpol.starts").as_ptr()) };
     unsafe { WaitForSingleObject(one, 10_000) };
     if let Some(other) = mailbox::find(mailbox::TRAY) {
-        if !install::replaces(mailbox::process_of(other)) {
-            let told = if link.is_some() { Told::Link } else { Told::Open };
-            mailbox::tell(other, told, &link.unwrap_or_default());
-            return;
-        }
-        end_other(other);
+        let told = if link.is_some() { Told::Link } else { Told::Open };
+        mailbox::tell(other, told, &link.unwrap_or_default());
+        return;
     }
     mailbox::open(mailbox::TRAY, Reader { told, message });
     unsafe { ReleaseMutex(one) };
@@ -80,18 +76,6 @@ pub fn run(options: Options, calls: Handle) {
     }
 }
 
-fn end_other(other: HWND) {
-    // SAFETY: the handle is closed once, after its last use.
-    unsafe {
-        let process = OpenProcess(PROCESS_SYNCHRONIZE, 0, mailbox::process_of(other));
-        mailbox::tell(other, Told::End, "");
-        if !process.is_null() {
-            WaitForSingleObject(process, 10_000);
-            CloseHandle(process);
-        }
-    }
-}
-
 fn told(told: Told, text: String, from: usize) {
     let app = app();
     match told {
@@ -106,9 +90,8 @@ fn told(told: Told, text: String, from: usize) {
             }
             app.desktop.hand_over();
         }
-        Told::End => app.desktop.end(),
         Told::Goes => app.other_goes(mailbox::told_going(&text)),
-        Told::Refused => {}
+        Told::Refused | Told::End => {}
     }
 }
 
@@ -153,17 +136,18 @@ impl Desktop for Tray {
         if self.bar.asking.replace(true) {
             return;
         }
-        let said = asked(&question);
+        unsafe { SetForegroundWindow(mailbox::window()) };
+        let said = dialog::ask(&question, None).is_some();
         self.bar.asking.set(false);
         if said {
             yes(&app());
         }
     }
 
-    fn ask(&self, ask: Ask) {
-        std::thread::spawn(move || {
-            let answer = install::ask(ask);
-            Tray::post(move |app| app.answered(ask, answer));
+    fn ask(&self) {
+        std::thread::spawn(|| {
+            let answer = administrator::allow();
+            Tray::post(move |app| app.answered(answer));
         });
     }
 
@@ -226,29 +210,4 @@ impl Tray {
         });
         Ok(process)
     }
-}
-
-/// Asks in the system's own dialog.
-fn asked(question: &Question) -> bool {
-    let (title, says, yes) = (shown(&question.title), shown(&question.says), shown(question.yes));
-    let name = wide("thinkpol");
-    let button = TASKDIALOG_BUTTON { nButtonID: IDYES, pszButtonText: yes.as_ptr() };
-    let mut answer = 0;
-    // SAFETY: what the dialog reads outlives it.
-    unsafe {
-        SetForegroundWindow(mailbox::window());
-        let mut dialog: TASKDIALOGCONFIG = std::mem::zeroed();
-        dialog.cbSize = size_of::<TASKDIALOGCONFIG>() as u32;
-        dialog.dwFlags = TDF_USE_HICON_MAIN | TDF_ALLOW_DIALOG_CANCELLATION | TDF_SIZE_TO_CONTENT;
-        dialog.dwCommonButtons = TDCBF_CANCEL_BUTTON;
-        dialog.pszWindowTitle = name.as_ptr();
-        dialog.Anonymous1.hMainIcon = super::app_icon(SM_CXICON);
-        dialog.pszMainInstruction = title.as_ptr();
-        dialog.pszContent = says.as_ptr();
-        dialog.cButtons = 1;
-        dialog.pButtons = &button;
-        dialog.nDefaultButton = if question.careful { IDCANCEL } else { IDYES };
-        TaskDialogIndirect(&dialog, &mut answer, null_mut(), null_mut());
-    }
-    answer == IDYES
 }

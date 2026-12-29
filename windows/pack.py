@@ -1,19 +1,17 @@
 #!/usr/bin/env python3
-"""Makes the folder that somebody gets for Windows, target/windows/thinkpol:
-the app with WinUI's files, thinkpol.exe from a thinkpol-vpn checkout, the
-licences, and files.sha256 with every file's hash but the app's own, which has
-the hash of that list built in.
+"""Makes the file that somebody gets for Windows, target/windows/thinkpol-setup.exe.
+In it are the app with WinUI's files, thinkpol.exe from a thinkpol-vpn checkout, the
+licences, and files.sha256 with every other file's hash.
 
     pack.py THINKPOL-VPN
 """
 
-import hashlib, io, json, os, shutil, subprocess, sys, urllib.request, zipfile
+import hashlib, io, json, os, shutil, subprocess, sys, tarfile, tempfile, urllib.request, zipfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent.parent
 TARGET = "x86_64-pc-windows-gnullvm"
 OUT = HERE / "target/windows/thinkpol"
-APP = "thinkpol-tray.exe"
 CARGOS_OWN = {"build", "deps", "examples", "incremental"}
 
 
@@ -21,8 +19,8 @@ def says(*command, cwd=HERE, **env):
     return subprocess.run(command, cwd=cwd, env=os.environ | env, check=True, stdout=subprocess.PIPE, text=True).stdout
 
 
-def build(**env):
-    says("cargo", "build", "--release", "--bin", "thinkpol-tray", "--target", TARGET, **env)
+def build(package, **env):
+    says("cargo", "build", "--release", "--package", package, "--target", TARGET, **env)
     target = json.loads(says("cargo", "metadata", "--no-deps", "--format-version", "1"))["target_directory"]
     return Path(target, TARGET, "release")
 
@@ -90,7 +88,7 @@ def licences(vpn):
 def main():
     vpn = Path(sys.argv[1]).resolve()
     says("make", "build-windows", cwd=vpn)
-    built = build()
+    built = build("thinkpol-tray")
     shutil.rmtree(OUT, ignore_errors=True)
     OUT.mkdir(parents=True)
     for file in built.iterdir():
@@ -98,6 +96,7 @@ def main():
             shutil.copytree(file, OUT / file.name)
         elif file.suffix in (".dll", ".pri"):
             shutil.copy(file, OUT)
+    shutil.copy(built / "thinkpol-tray.exe", OUT)
     shutil.copy(vpn / "bin/thinkpol.exe", OUT)
     whose = {}
     for name, all in licences(vpn):
@@ -111,8 +110,12 @@ def main():
     sums = [f"{hashlib.sha256(f.read_bytes()).hexdigest()}  {f.relative_to(OUT).as_posix()}\n" for f in files]
     list = "".join(sums).encode()
     (OUT / "files.sha256").write_bytes(list)
-    shutil.copy(build(THINKPOL_FILES=hashlib.sha256(list).hexdigest()) / APP, OUT)
-    print(OUT)
+    with tempfile.TemporaryDirectory() as packed:
+        shutil.copy(OUT / "files.sha256", packed)
+        with tarfile.open(Path(packed, "files.tar.xz"), "w:xz", preset=9) as files:
+            files.add(OUT, ".", filter=lambda file: file.replace(uid=0, gid=0, uname="", gname="", mode=0o755, deep=False))
+        setup = build("thinkpol-setup", THINKPOL_PACKED=packed) / "thinkpol-setup.exe"
+    print(shutil.copy(setup, OUT.parent))
 
 
 main()

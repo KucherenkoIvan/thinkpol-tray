@@ -1,0 +1,19 @@
+[package]
+name = "thinkpol-setup"
+version = "0.1.0"
+edition = "2024"
+publish = false
+build = "../../build.rs"
+
+[dependencies]
+lzma-rust2 = { version = "0.26", default-features = false, features = ["std", "optimization", "xz"] }
+sha2 = "0.11"
+tar = { version = "0.4", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+thinkpol-tray = { path = "../.." }
+windows-sys = "0.101"
+
+[build-dependencies]
+prost-build = { version = "0.14", default-features = false }
+windows-reactor-setup = "0.101"

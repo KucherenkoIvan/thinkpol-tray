@@ -16,7 +16,7 @@ use gtk::{gio, glib};
 use tokio::runtime::Handle;
 
 use crate::app::{Desktop, Question, Yes};
-use crate::model::{Answer, Ask, Look, Motion, Notice, Page, clean};
+use crate::model::{Answer, Look, Motion, Notice, Page, clean};
 use tray::Tray;
 use window::Window;
 
@@ -171,14 +171,14 @@ impl Desktop for Linux {
         dialog.present(window.map(|window| window.window.clone()).as_ref());
     }
 
-    fn ask(&self, ask: Ask) {
+    fn ask(&self) {
         std::thread::spawn(move || {
             let answer = allow();
             Linux::post(move |app| {
                 if answer == Answer::Allowed {
                     run_again(&mut through_group(), app.model.borrow().link.clone());
                 }
-                app.answered(ask, if answer == Answer::Cancelled { answer } else { Answer::Failed });
+                app.answered(if answer == Answer::Cancelled { answer } else { Answer::Failed(String::new()) });
             });
         });
     }
@@ -247,7 +247,7 @@ fn allow() -> Answer {
     match asked.ok().and_then(|status| status.code()) {
         Some(0) if allowed() => Answer::Allowed,
         Some(126) => Answer::Cancelled,
-        _ => Answer::Failed,
+        _ => Answer::Failed(String::new()),
     }
 }
 

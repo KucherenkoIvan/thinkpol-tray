@@ -11,7 +11,7 @@ use tokio::runtime::Handle;
 use tokio::task::AbortHandle;
 
 use crate::menu::Command;
-use crate::model::{Answer, Ask, Going, Look, Model, Motion, Notice, Page, motion};
+use crate::model::{Answer, Going, Look, Model, Motion, Notice, Page, motion};
 use crate::report;
 use crate::service::{self, Action, Failure, api};
 
@@ -32,8 +32,8 @@ pub trait Desktop: Sized + 'static {
     fn window_shows(&self) -> bool;
     /// Asks the member, and goes on if they say yes; not while another question is open.
     fn confirm(&self, question: Question, yes: Yes<Self>);
-    /// Has an administrator asked by the system; the answer goes to [App::answered].
-    fn ask(&self, ask: Ask);
+    /// Has the system ask an administrator to allow this user; the answer goes to [App::answered].
+    fn ask(&self);
     fn tell(&self, notice: Notice);
     /// Where the machine goes, or None that it stays, for a window that is another run of
     /// the app, or for that run's icon.
@@ -66,11 +66,6 @@ pub fn quitting(says: String) -> Question {
 
 pub fn leaving((title, says): (String, String)) -> Question {
     Question { title, says, yes: "Leave", careful: true }
-}
-
-pub fn installing() -> Question {
-    let says = "Everyone on this PC gets the app. An administrator has to allow it.".into();
-    Question { title: "Install thinkpol?".into(), says, yes: "Install", careful: false }
 }
 
 pub struct App<D> {
@@ -118,8 +113,7 @@ impl<D: Desktop> App<D> {
         match command {
             Command::Act(action) => self.act(action),
             Command::Window => self.reopen(),
-            Command::Allow => self.ask(Ask::Allow),
-            Command::Install => self.ask(Ask::Install),
+            Command::Allow => self.ask(),
             Command::StopJoin => self.stop_join(),
             Command::Activate(id) => self.activate(id),
             Command::Leave(id) => self.leave(id),
@@ -254,30 +248,20 @@ impl<D: Desktop> App<D> {
         self.render(None);
     }
 
-    fn ask(&self, ask: Ask) {
-        let offered = match ask {
-            Ask::Allow => Page::NotAllowed,
-            Ask::Install => Page::NotInstalled,
-        };
+    fn ask(&self) {
         // A menu that stayed open may still offer it.
-        if self.model.borrow().asking.is_some() || self.with_look(|look| look.page != offered) {
+        if self.model.borrow().asking || self.with_look(|look| look.page != Page::NotAllowed) {
             return;
         }
-        match ask {
-            Ask::Install => self.desktop.confirm(installing(), Rc::new(|app| app.ask_an_administrator(Ask::Install))),
-            Ask::Allow => self.ask_an_administrator(ask),
-        }
-    }
-
-    fn ask_an_administrator(&self, ask: Ask) {
-        self.model.borrow_mut().asking = Some(ask);
+        self.model.borrow_mut().asking = true;
         self.render(None);
-        self.desktop.ask(ask);
+        self.desktop.ask();
     }
 
-    pub fn answered(&self, ask: Ask, answer: Answer) {
-        self.model.borrow_mut().asked(ask, answer);
-        if answer == Answer::Cancelled {
+    pub fn answered(&self, answer: Answer) {
+        let cancelled = answer == Answer::Cancelled;
+        self.model.borrow_mut().asked(answer);
+        if cancelled {
             return self.render(None);
         }
         // Asks the service again at once.

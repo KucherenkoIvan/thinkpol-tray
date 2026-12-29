@@ -6,14 +6,13 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::SystemTime;
 
-/// The installed command, and the one that came with an app that isn't installed yet.
-fn programs() -> [PathBuf; 2] {
+/// Where the installed command can be.
+fn programs() -> Vec<PathBuf> {
     if cfg!(windows) {
         let programs = std::env::var_os("ProgramFiles").unwrap_or_default();
-        let beside = std::env::current_exe().unwrap_or_default().with_file_name("thinkpol.exe");
-        [Path::new(&programs).join(r"thinkpol\thinkpol.exe"), beside]
+        vec![Path::new(&programs).join(r"thinkpol\thinkpol.exe")]
     } else {
-        ["/usr/local/bin/thinkpol".into(), "/usr/lib/thinkpol/thinkpol".into()]
+        vec!["/usr/local/bin/thinkpol".into(), "/usr/lib/thinkpol/thinkpol".into()]
     }
 }
 

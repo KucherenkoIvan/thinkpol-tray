@@ -2,8 +2,9 @@
 //! with its menu runs all day; the window is a second run, which ends when it
 //! is closed, because WinUI stays in memory once it has been loaded.
 
+pub mod administrator;
 mod bar;
-mod install;
+pub mod dialog;
 mod mailbox;
 mod pane;
 mod tray;
@@ -32,6 +33,8 @@ pub struct Options {
     pub link: Option<String>,
     /// This is the window's run.
     pub window: bool,
+    /// Windows' settings have it remove thinkpol.
+    pub uninstall: bool,
 }
 
 impl Default for Options {
@@ -41,6 +44,7 @@ impl Default for Options {
             start_socket: "thinkpol".into(),
             link: None,
             window: false,
+            uninstall: false,
         }
     }
 }
@@ -63,8 +67,11 @@ pub fn command_line() -> String {
 
 pub fn run(options: Options, calls: Handle) {
     unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-    install::hold_this();
-    if options.window { pane::run(options, calls) } else { tray::run(options, calls) }
+    match options {
+        Options { uninstall: true, .. } => administrator::uninstall(),
+        Options { window: true, .. } => pane::run(options, calls),
+        _ => tray::run(options, calls),
+    }
 }
 
 /// As the system's calls take a string: with a 0 at the end.
