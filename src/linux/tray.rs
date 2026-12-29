@@ -93,6 +93,10 @@ impl Tray {
 
     /// Has the desktop show it, now or whenever something there takes it.
     pub fn offer(self: &Rc<Self>, bus: &gio::DBusConnection) {
+        // A name for each run, as the protocol has it. GNOME's extension also searches for
+        // items: under another name it would show two, and under the last run's none.
+        let name = format!("{ITEM}-{}-1", std::process::id());
+        gio::bus_own_name_on_connection(bus, &name, gio::BusNameOwnerFlags::NONE, register, |_, _| {});
         let node = gio::DBusNodeInfo::for_xml(INTERFACES).expect("the interfaces are well formed");
         for (path, name) in [(ITEM_PATH, ITEM), (MENU_PATH, MENU)] {
             let interface = node.lookup_interface(name).expect("it is one of the two");
@@ -109,20 +113,6 @@ impl Tray {
             }
         }
         self.bus.replace(Some(bus.clone()));
-        gio::bus_watch_name_on_connection(
-            bus,
-            WATCHER,
-            gio::BusNameWatcherFlags::NONE,
-            |bus, _, _| {
-                // By the app's name: GNOME's extension also finds it by that, and would show two.
-                let item = Some((super::ID,).to_variant());
-                let flags = gio::DBusCallFlags::NONE;
-                let (path, method) = ("/StatusNotifierWatcher", "RegisterStatusNotifierItem");
-                let nobody_waits = gio::Cancellable::NONE;
-                bus.call(Some(WATCHER), path, WATCHER, method, item.as_ref(), None, flags, -1, nobody_waits, |_| {});
-            },
-            |_, _| {},
-        );
     }
 
     pub fn show(&self, look: &Look) {
@@ -216,6 +206,18 @@ fn layout(entries: &[Entry], id: usize, depth: i32) -> (i32, HashMap<String, gli
     let inside = if depth == 0 { &[][..] } else { &entry.inside };
     let inside = inside.iter().map(|&id| layout(entries, id, depth - 1).to_variant()).collect();
     (id as i32, entry.properties.clone(), inside)
+}
+
+fn register(bus: gio::DBusConnection, name: &str) {
+    let name = name.to_owned();
+    let register = move |bus: gio::DBusConnection, _: &str, _: &str| {
+        let item = Some((&name,).to_variant());
+        let flags = gio::DBusCallFlags::NONE;
+        let (path, method) = ("/StatusNotifierWatcher", "RegisterStatusNotifierItem");
+        let nobody_waits = gio::Cancellable::NONE;
+        bus.call(Some(WATCHER), path, WATCHER, method, item.as_ref(), None, flags, -1, nobody_waits, |_| {});
+    };
+    gio::bus_watch_name_on_connection(&bus, WATCHER, gio::BusNameWatcherFlags::NONE, register, |_, _| {});
 }
 
 fn entries(items: &[Item]) -> Vec<Entry> {
