@@ -278,7 +278,7 @@ fn pictures(look: &Look) -> Vec<Picture> {
     let picture = |side: usize| {
         let mut pixels = eye::draw(look.eye, side, ink, None, Moment::REST);
         // They are taken with the alpha first.
-        pixels.chunks_exact_mut(4).for_each(|pixel| pixel.reverse());
+        pixels.as_chunks_mut::<4>().0.iter_mut().for_each(|pixel| pixel.reverse());
         (side as i32, side as i32, pixels)
     };
     [16, 22, 32, 44].map(picture).into()

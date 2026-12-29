@@ -675,25 +675,28 @@ fn rule_row((i, rule): (usize, &AddressRule)) -> gtk::Widget {
     picks.set_valign(gtk::Align::Center);
     named(&picks, &name);
     picks.set_selected(place(RULES.iter().position(|(action, _)| *action == rule.action())));
-    // With the rule that it was made for, or it does nothing.
-    let changed = move |rule: AddressRule, change: Box<dyn FnOnce(&mut Vec<AddressRule>)>| {
+    // With the rule that it was made for, or it does nothing. None takes it away.
+    let its = rule.clone();
+    let change = move |to: Option<i32>| {
         act(|app| {
-            let mut rules = rules(app).filter(|rules| rules.get(i) == Some(&rule))?;
-            change(&mut rules);
+            let mut rules = rules(app).filter(|rules| rules.get(i) == Some(&its))?;
+            match to {
+                Some(action) => rules[i].action = action,
+                None => drop(rules.remove(i)),
+            }
             Some(Action::AddressRules(rules))
         });
     };
-    let its = rule.clone();
+    let change_to = change.clone();
     picks.connect_selected_notify(move |picks| {
         if let Some((action, _)) = RULES.get(picks.selected() as usize) {
-            changed(its.clone(), Box::new(move |rules| rules[i].action = (*action).into()));
+            change_to(Some((*action).into()));
         }
     });
     let remove = gtk::Button::builder().icon_name("user-trash-symbolic").css_classes(["flat"]);
     let remove = remove.valign(gtk::Align::Center).tooltip_text("Remove").build();
     named(&remove, &format!("Remove {name}"));
-    let its = rule.clone();
-    remove.connect_clicked(move |_| changed(its.clone(), Box::new(move |rules| drop(rules.remove(i)))));
+    remove.connect_clicked(move |_| change(None));
     with(with(row(&name), &picks), &remove).upcast()
 }
 
