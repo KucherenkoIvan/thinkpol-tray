@@ -94,6 +94,8 @@ def picture(name):
 
 def main():
     os.makedirs(SOCKETS, exist_ok=True)
+    # Ubuntu's own settings go by it.
+    os.environ["XDG_CURRENT_DESKTOP"] = "ubuntu:GNOME"
     interface = "org.gnome.desktop.interface"
     settings(interface, "color-scheme", "prefer-dark" if LOOK == "dark" else "default")
     settings(interface, "gtk-theme", "Yaru-dark" if LOOK == "dark" else "Yaru")
@@ -114,7 +116,7 @@ def main():
     )
     until("the shell is up", lambda: shell("Main.layoutManager._startingUp === false"))
     shell("Main.overview.hide(); true")
-    display = os.environ | {"WAYLAND_DISPLAY": "wayland-0", "XDG_CURRENT_DESKTOP": "ubuntu:GNOME"}
+    display = os.environ | {"WAYLAND_DISPLAY": "wayland-0"}
     standin = subprocess.Popen(
         ["/target/debug/examples/standin", f"{SOCKETS}/api.sock", "connected"],
         stdin=subprocess.PIPE,
@@ -139,9 +141,9 @@ def main():
                 "item[1].menu.open(); true"
             )
         elif does == "transports":
-            # In the first row under Connections, which is above the last seven.
+            # In the first row under Connections.
             x, y, wide, high = window()
-            click(x + wide - 90, y + int(os.environ.get("TRANSPORTS_AT", "560")))
+            click(x + wide - 90, y + int(os.environ.get("TRANSPORTS_AT", "593")))
         elif isinstance(does, tuple):
             click(x + does[0], y + does[1])
         time.sleep(1.5)
