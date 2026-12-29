@@ -134,8 +134,7 @@ def main():
         if ONLY and name not in ONLY:
             continue
         print(scene, file=standin.stdin, flush=True)
-        if does == "text":
-            settings(interface, "text-scaling-factor", "2.0")
+        settings(interface, "text-scaling-factor", "2.0" if does == "text" else "1.0")
         runs = subprocess.Popen(app, stdout=log, stderr=log, env=display)
         x, y, wide, high = until("the window is there", window)
         time.sleep(3)
