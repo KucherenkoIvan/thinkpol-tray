@@ -21,6 +21,8 @@ fn options() -> Option<Options> {
         match arg.as_str() {
             "--socket" => options.socket = args.next()?.into(),
             "--start-socket" => options.start_socket = args.next()?.into(),
+            #[cfg(not(target_os = "macos"))]
+            "--login" => options.login = true,
             #[cfg(windows)]
             "--window" => options.window = true,
             #[cfg(windows)]

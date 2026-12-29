@@ -19,6 +19,7 @@ use super::mailbox::{self, Reader, Told};
 use super::{Options, administrator, dialog, wide};
 use crate::app::{Desktop, Question, Yes};
 use crate::model::{Going, Look, Motion, Notice};
+use crate::service;
 
 type App = crate::app::App<Tray>;
 
@@ -46,24 +47,32 @@ fn app() -> Rc<App> {
 
 /// Tells the app that is there, or is it from now on.
 pub fn run(options: Options, calls: Handle) {
+    // Before it is the app, so that nobody's link goes to a run that then ends.
+    if options.login && !calls.block_on(service::stays_at_login(&options.start_socket, &options.socket)) {
+        return;
+    }
     let link = options.link.clone();
     // Of two starts at once the second finds the first.
     let one = unsafe { CreateMutexW(null(), 0, wide("thinkpol.starts").as_ptr()) };
     unsafe { WaitForSingleObject(one, 10_000) };
     if let Some(other) = mailbox::find(mailbox::TRAY) {
-        let told = if link.is_some() { Told::Link } else { Told::Open };
-        mailbox::tell(other, told, &link.unwrap_or_default());
+        if !options.login {
+            let told = if link.is_some() { Told::Link } else { Told::Open };
+            mailbox::tell(other, told, &link.unwrap_or_default());
+        }
         return;
     }
     mailbox::open(mailbox::TRAY, Reader { told, message });
     unsafe { ReleaseMutex(one) };
 
     let (socket, start_socket) = (options.socket.clone(), options.start_socket.clone());
+    let login = options.login;
     let tray = Tray { options, bar: Bar::new(), window: RefCell::default() };
     let app = Rc::new(App::new(tray, socket, start_socket, calls));
     let _ = APP.with(|cell| cell.set(app.clone()));
     match link {
         Some(link) => app.link_opened(link),
+        None if login => app.stay(),
         None => app.open_window(),
     }
     drop(app);

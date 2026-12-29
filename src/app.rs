@@ -38,6 +38,8 @@ pub trait Desktop: Sized + 'static {
     /// Where the machine goes, or None that it stays, for a window that is another run of
     /// the app, or for that run's icon.
     fn goes(&self, _: Option<&Going>) {}
+    /// Has the system open the app at a login, or not, where no install does.
+    fn open_at_login(&self, _: bool) {}
     /// Where the report is that it writes.
     fn save_report(socket: &Path, shows: &str) -> std::io::Result<PathBuf> {
         report::save(socket, shows)
@@ -96,6 +98,23 @@ impl<D: Desktop> App<D> {
     pub fn reopen(&self) {
         self.model.borrow_mut().opened();
         self.open_window();
+    }
+
+    /// The system opened it at a login: it stays without a window.
+    pub fn stay(&self) {
+        self.watch(CLOSED_INTERVAL);
+        self.render(None);
+    }
+
+    /// The system opened it at a login: it stays or ends, unless somebody opens it meanwhile.
+    pub fn stay_or_end(&self) {
+        let (socket, start_socket) = (self.socket.clone(), self.start_socket.clone());
+        self.call(async move { service::stays_at_login(&start_socket, &socket).await }, |app, stays| {
+            if app.watching.borrow().is_some() {
+                return;
+            }
+            if stays { app.stay() } else { app.desktop.end() }
+        });
     }
 
     pub fn link_opened(&self, link: String) {
@@ -378,6 +397,9 @@ impl<D: Desktop> App<D> {
     }
 
     fn changed(&self) {
+        if let Some(status) = self.model.borrow().status() {
+            self.desktop.open_at_login(status.connect_on_boot);
+        }
         let (notices, follow) = {
             let mut model = self.model.borrow_mut();
             let told = model.kill_switch_told;

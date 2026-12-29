@@ -81,7 +81,28 @@ apt install /root/5.deb
 runs
 stays
 
+says "a login"
+login=/etc/xdg/autostart/org.thinkpol.app.desktop
+desktop-file-validate $login
+at_login() { $1 timeout 60 $(sed -n 's/^Exec=//p' $login) > /root/log 2>&1; }
+thinkpol connect-on-boot off > /dev/null
+at_login
+[ ! -s /root/log ]
+systemctl stop thinkpol
+at_login
+systemctl is-active -q thinkpol
+thinkpol connect-on-boot on > /dev/null
+# To a user whom the service doesn't answer.
+at_login "runuser -u member --"
+[ ! -s /root/log ]
+# It stays, for which there is no screen here.
+fails at_login
+grep -q -i display /root/log
+before=$(kept)
+
 says "a removal, which leaves the keys, the settings and the group"
+apt remove thinkpol
+[ ! -e $login ]
 apt purge thinkpol
 fails systemctl cat thinkpol
 [ ! -e /usr/local/bin/thinkpol ]

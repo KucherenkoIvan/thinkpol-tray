@@ -13,7 +13,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use service::api::{self, AddressAction, AddressRule, ConnectionState, JoinState, Mode, Status, TransportChoice};
 #[cfg(unix)]
 use service::start;
-use service::{Action, Failure, act, activate, join, leave, quit, stop_join, watch, watch_join};
+use service::{Action, Failure, act, activate, join, leave, quit, stays_at_login, stop_join, watch, watch_join};
 use standin::StandIn;
 use standin::scenes::{id, scene};
 #[cfg(unix)]
@@ -220,6 +220,61 @@ fn a_start_lost_while_the_service_was_ending_is_asked_for_again() {
             }
         });
         assert_eq!(start(&start_at, &socket).await, Ok(()));
+    });
+}
+
+#[test]
+fn at_a_login_the_app_stays_with_connect_at_start_on() {
+    run(async {
+        for (on, name) in [(true, "login-on"), (false, "login-off")] {
+            let folder = Folder::new(name);
+            let service = stand_in("disconnected");
+            service.change(|s| s.status.connect_on_boot = on);
+            service.serve(&folder.socket());
+            assert_eq!(stays_at_login(Path::new("no-such-service"), &folder.socket()).await, on);
+        }
+        let folder = Folder::new("login-none");
+        assert!(!stays_at_login(Path::new("no-such-service"), &folder.socket()).await, "without a service");
+    });
+}
+
+/// On the clock of the test, which goes on whenever nothing else does.
+#[cfg(unix)]
+#[test]
+fn at_a_login_a_service_that_is_down_is_started_until_it_answers() {
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().start_paused(true).build().unwrap();
+    runtime.block_on(async {
+        let folder = Folder::new("login-down");
+        let (start_at, socket) = (folder.start_socket(), folder.socket());
+        // It misses the system's limit twice.
+        let (service, serves_at) = (stand_in("disconnected"), socket.clone());
+        service.change(|s| s.status.connect_on_boot = false);
+        let asked = AtomicU32::new(0);
+        let starts = start_socket(&start_at, "ok", move || {
+            if asked.fetch_add(1, Ordering::Relaxed) == 2 {
+                service.serve(&serves_at);
+            }
+        });
+        assert!(!stays_at_login(&start_at, &socket).await);
+        starts.abort();
+
+        let _starts = start_socket(&start_at, "no config\n", || {});
+        let never = folder.0.join("never.sock");
+        assert!(stays_at_login(&start_at, &never).await, "nobody sees that it doesn't start");
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn at_a_login_the_app_ends_for_a_user_whom_the_service_refuses() {
+    use std::os::unix::fs::PermissionsExt;
+    run(async {
+        let folder = Folder::new("login-closed");
+        stand_in("connected").serve(&folder.socket());
+        std::fs::set_permissions(&folder.0, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let stays = stays_at_login(&folder.start_socket(), &folder.socket()).await;
+        std::fs::set_permissions(&folder.0, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(!stays);
     });
 }
 
