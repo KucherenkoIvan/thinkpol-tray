@@ -378,6 +378,7 @@ define_class!(
                     lan: is_on(&form.lan),
                     tunnel: is_on(&form.tunnel),
                     kill_switch: is_on(&form.kill_switch),
+                    ..Default::default()
                 });
             }
         }

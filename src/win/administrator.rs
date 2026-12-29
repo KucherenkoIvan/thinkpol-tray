@@ -70,11 +70,8 @@ pub fn run(window: HWND, program: &Path, arguments: &str) -> Answer {
         if ShellExecuteExW(&mut info) == 0 {
             Err(io::Error::last_os_error())
         } else {
-            // Windows' question leaves it behind the others. This puts it above them, but not
-            // for good, and leaves the keyboard where it is.
-            for place in [HWND_TOPMOST, HWND_NOTOPMOST] {
-                SetWindowPos(window, place, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-            }
+            // Windows' question may leave it behind the others. The keyboard stays where it is.
+            SetWindowPos(window, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
             let mut code = u32::MAX;
             let ended = WaitForSingleObject(info.hProcess, 15 * 60_000) == WAIT_OBJECT_0;
             GetExitCodeProcess(info.hProcess, &mut code);

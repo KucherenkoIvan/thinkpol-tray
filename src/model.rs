@@ -211,7 +211,7 @@ impl Notice {
     pub fn text(self) -> &'static str {
         match self {
             Notice::KillSwitchOff => "Kill switch off",
-            Notice::NoServer => "No server answers",
+            Notice::NoServer => "No answer from the space",
             Notice::Approved => "Approved",
             Notice::Declined => "Declined",
             Notice::LinkUsed => "Another machine used the join link",
@@ -573,6 +573,17 @@ impl Model {
         JoinRequest { link: self.link.clone().unwrap_or(form.link), ..form }
     }
 
+    /// The request with what the member chose for the machine, which leaving a space may forget.
+    pub fn rejoin_request(&self, request: JoinRequest) -> JoinRequest {
+        let Some(status) = self.status() else { return request };
+        let chosen = |key: &str, on| status.sources.get(key).filter(|source| *source == "member").map(|_| on);
+        JoinRequest {
+            connect_on_boot: chosen("connect_on_boot", status.connect_on_boot),
+            allow_local_network: chosen("allow_local_network", kill_switch(status).allow_local_network),
+            ..request
+        }
+    }
+
     /// The service took the link.
     pub fn joining(&mut self, progress: JoinProgress) {
         (self.link, self.failure) = (None, None);
@@ -668,14 +679,25 @@ impl Model {
         }
     }
 
-    /// What leaving this space is asked with, and what it does; None if the machine isn't in it.
-    pub fn leave_question(&self, id: &str) -> Option<(String, String)> {
+    /// The space of a join link that was refused because the machine is in it.
+    pub fn is_in(&self, refusal: &Failure) -> Option<String> {
+        let Failure::Refused(code, details) = refusal else { return None };
+        let id = details.get("space").filter(|_| code == "already_in_space")?;
+        self.leave_question(id, false).map(|_| id.clone())
+    }
+
+    /// What leaving this space, maybe to join it anew, is asked with, and what it does; None if
+    /// the machine isn't in it.
+    pub fn leave_question(&self, id: &str, rejoins: bool) -> Option<(String, String)> {
         let status = self.status().filter(|_| self.away.is_none())?;
         let active = in_space(status) && status.space_id == id;
         let name = if active { space(status) } else { spaces(status).into_iter().find(|s| s.id == id)?.name };
         // In LAN too, where it isn't applied: the other spaces go without it from then on.
         let and = if active && kill_switch(status).on { ", and the kill switch goes off" } else { "" };
-        let does = format!("{THIS_MACHINE} forgets its keys{and}. Coming back takes a new join link.");
+        let does = match rejoins {
+            true => format!("{THIS_MACHINE} joins again as a new device{and}."),
+            false => format!("{THIS_MACHINE} forgets its keys{and}. Coming back takes a new join link."),
+        };
         Some((format!("Leave {name}?"), does))
     }
 
@@ -742,7 +764,7 @@ impl Model {
             None => JoinState::Unspecified,
         };
         let (eye, title, says) = match state {
-            JoinState::Connecting => (Eye::Wait, "Reaching the server…", ""),
+            JoinState::Connecting => (Eye::Wait, "Reaching the space…", ""),
             JoinState::Waiting => (Eye::Wait, "Waiting for approval", ""),
             JoinState::Approved | JoinState::Joined => (Eye::Busy, "Approved", ""),
             JoinState::Used => (Eye::Shut, "In no space", Notice::LinkUsed.text()),
@@ -802,7 +824,7 @@ impl Model {
             ConnectionState::Starting => connecting(),
             ConnectionState::Retrying => (Eye::Alarm, "Can’t connect".into()),
             ConnectionState::Running if self.first_answer_due && (no_server(status) || worst.is_some()) => connecting(),
-            ConnectionState::Running if no_server(status) => (Eye::Alarm, "No server answers".into()),
+            ConnectionState::Running if no_server(status) => (Eye::Alarm, "No answer from the space".into()),
             ConnectionState::Running => match worst {
                 Some(problem) => (Eye::Alarm, saying(problem)),
                 None if lan => (Eye::Open, "LAN".into()),

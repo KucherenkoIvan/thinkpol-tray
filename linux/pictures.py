@@ -27,7 +27,7 @@ PICTURES = [
     ("transports", "transports picked", "transports"),
     ("no-space", "no space", None),
     ("waiting", "waiting", None),
-    ("no-server-answers", "no server answers", None),
+    ("no-answer", "no answer", None),
     ("lan", "lan", None),
     ("disconnected", "disconnected", None),
     ("addresses", "connected", (110, 357)),

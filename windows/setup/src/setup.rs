@@ -47,6 +47,9 @@ pub fn run() {
 unsafe extern "system" fn happened(window: HWND, what: u32, _: WPARAM, _: LPARAM, _: isize) -> HRESULT {
     if what == TDN_CREATED as u32 {
         unsafe {
+            // Over the others to its end: when the update closes the app's window, another program's comes up.
+            SetWindowPos(window, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+            SetForegroundWindow(window);
             SendMessageW(window, TDM_SET_PROGRESS_BAR_MARQUEE as u32, 1, 0);
             SendMessageW(window, TDM_ENABLE_BUTTON as u32, IDCLOSE as usize, 0);
         }

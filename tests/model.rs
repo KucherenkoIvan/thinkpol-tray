@@ -49,7 +49,7 @@ fn every_scene_has_its_eye() {
         ("connected", Open, Plain),
         ("disconnected", Shut, Plain),
         ("connecting", Busy, Plain),
-        ("no server answers", Alarm, Red),
+        ("no answer", Alarm, Red),
         ("lan", Open, Plain),
         ("kill switch off", Open, Orange),
         ("no space", Shut, Plain),
@@ -306,12 +306,12 @@ fn a_pick_for_the_only_server_is_connecting_before_it_is_no_answer() {
     model.done(id, Ok(status.clone()), at(1));
     assert_eq!(model.look().says, "Connecting…");
     model.heard(Ok(status.clone()), at(12));
-    assert_eq!(model.look().says, "No server answers");
+    assert_eq!(model.look().says, "No answer from the space");
 
     // Nothing is on its way up after an Off.
     let id = model.begin(Action::Transports { node_id: "a2".into(), choice: off() });
     model.done(id, Ok(status.clone()), at(13));
-    assert_eq!(model.look().says, "No server answers");
+    assert_eq!(model.look().says, "No answer from the space");
 }
 
 #[test]
@@ -781,7 +781,7 @@ fn spaces_that_are_called_alike_are_told_apart() {
     let names: Vec<_> = look.spaces.iter().map(|s| clean(&s.name)).collect();
     for (i, name) in names.iter().enumerate() {
         assert!(!name.is_empty() && !names[..i].contains(name), "{names:?}");
-        assert_eq!(model.leave_question(&look.spaces[i].id).unwrap().0, format!("Leave {name}?"));
+        assert_eq!(model.leave_question(&look.spaces[i].id, false).unwrap().0, format!("Leave {name}?"));
     }
     assert_eq!(names, ["Space 0c5e5e5e", "Space 0d5e5e5e", "home (0a5e5e5e)", "home (0b5e5e5e)"]);
     let active = look.spaces.iter().find(|s| s.active).unwrap();
@@ -836,7 +836,7 @@ fn a_joining_from_inside_a_space_is_no_failure() {
     assert_eq!(model.look().in_window().page, Page::Join { has_link: true }, "it may be refused yet");
     model.heard(Err(Failure::Stopped), at(1));
     model.went(at(1));
-    assert_eq!(model.look().title, "Reaching the server…");
+    assert_eq!(model.look().title, "Reaching the space…");
     model.joining(progress(JoinState::Waiting));
     // The space's last status isn't the joining's end.
     for answer in [Ok(two_spaces()), Err(Failure::Stopped), Ok(joining.clone())] {
@@ -904,11 +904,22 @@ fn a_refused_quit_says_what_is_still_there() {
 }
 
 #[test]
+fn a_rejoin_takes_along_what_the_member_chose() {
+    let mut status = connected();
+    status.sources =
+        [("connect_on_boot", "space"), ("allow_local_network", "member")].map(|(k, v)| (k.into(), v.into())).into();
+    let request = hearing(&status).rejoin_request(api::JoinRequest::default());
+    assert_eq!((request.connect_on_boot, request.allow_local_network), (None, Some(true)));
+}
+
+#[test]
 fn leaving_asks_by_what_it_takes() {
-    let question = |status: &Status| hearing(status).leave_question(&id("0a"));
+    let question = |status: &Status| hearing(status).leave_question(&id("0a"), false);
     let (title, on) = question(&connected()).unwrap();
     assert_eq!(title, "Leave home?");
     assert!(on.contains("kill switch") && clean(&on) == on);
+    let (title, anew) = hearing(&connected()).leave_question(&id("0a"), true).unwrap();
+    assert!(title == "Leave home?" && anew.contains("kill switch") && !anew.contains("link") && clean(&anew) == anew);
     let lan = question(&Status { mode: Mode::Lan.into(), ..connected() });
     assert_eq!(lan.unwrap().1, on, "it is the machine's, so off in the other spaces too");
     let mut unnamed = connected();
@@ -918,11 +929,11 @@ fn leaving_asks_by_what_it_takes() {
     assert!(title == "Leave the space?" && !off.contains("kill switch"));
     // Once the admin has removed the machine there is still something to leave.
     assert!(question(&scene("removed").unwrap().status).is_some());
-    assert_eq!((question(&no_space()), Model::new(None).leave_question(&id("0a"))), (None, None));
+    assert_eq!((question(&no_space()), Model::new(None).leave_question(&id("0a"), false)), (None, None));
     // Another space than the active one takes nothing with it, in none either.
     let model = hearing(&two_spaces());
-    assert_eq!(model.leave_question(&id("0b")), Some(("Leave office?".into(), off.clone())));
-    assert_eq!(model.leave_question(&id("0c")), None);
+    assert_eq!(model.leave_question(&id("0b"), false), Some(("Leave office?".into(), off.clone())));
+    assert_eq!(model.leave_question(&id("0c"), false), None);
     assert_eq!(question(&scene("between spaces").unwrap().status), Some(("Leave home?".into(), off)));
 }
 

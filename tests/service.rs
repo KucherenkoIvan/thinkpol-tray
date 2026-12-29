@@ -352,6 +352,7 @@ fn a_joining_is_followed_to_its_end() {
             lan: true,
             tunnel: true,
             kill_switch: true,
+            ..Default::default()
         };
         assert_eq!(join(&socket, request("x")).await, Err(Failure::refused("bad_link")));
         let progress = join(&socket, request("thinkpol://join/x")).await.unwrap();

@@ -6,7 +6,7 @@ The desktop app of [thinkpol-vpn](https://github.com/KucherenkoIvan/thinkpol-vpn
     make test
     make lint
 
-The build needs `protoc`. The app needs macOS 14.
+The build needs Rust 1.101 and `protoc`. The app needs macOS 14.
 
     make windows  # target/windows/thinkpol-setup.exe: the file that somebody gets
     make lint-windows
@@ -31,7 +31,7 @@ It is GTK 4.14 and libadwaita 1.5, and builds in an image, on any machine with D
 
 The test installs, updates, breaks and removes the package in a container with systemd. `linux/pictures.py` takes pictures of it on Ubuntu's own desktop, on a screen that isn't there.
 
-The eye is open when connected, crossed out when not, red when no server answers and orange while the kill switch is off. While connecting its pupil spins; while an admin decides on a join request it is an hourglass. In the panel on Linux neither moves.
+The eye is open when connected, crossed out when not, red when nobody in the space answers and orange while the kill switch is off. While connecting its pupil spins; while an admin decides on a join request it is an hourglass. In the panel on Linux neither moves.
 
 ## Without the service
 

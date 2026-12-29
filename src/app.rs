@@ -79,6 +79,8 @@ pub struct App<D> {
     /// What the icon and the window show.
     look: RefCell<Option<Look>>,
     watching: RefCell<Option<AbortHandle>>,
+    /// Joins again the space that is being left for it.
+    rejoining: RefCell<Option<api::JoinRequest>>,
 }
 
 impl<D: Desktop> App<D> {
@@ -91,6 +93,7 @@ impl<D: Desktop> App<D> {
             model: RefCell::new(Model::new(D::kill_switch_told())),
             look: RefCell::default(),
             watching: RefCell::default(),
+            rejoining: RefCell::default(),
         }
     }
 
@@ -139,7 +142,7 @@ impl<D: Desktop> App<D> {
             Command::Allow => self.ask(),
             Command::StopJoin => self.stop_join(),
             Command::Activate(id) => self.activate(id),
-            Command::Leave(id) => self.leave(id),
+            Command::Leave(id) => self.leave(id, None),
             Command::Report => self.report(),
             Command::Quit => self.quit(),
         }
@@ -214,6 +217,7 @@ impl<D: Desktop> App<D> {
         let request = self.model.borrow().join_request(form);
         let socket = self.socket.clone();
         let goes = self.go(Going::Joining);
+        let again = request.clone();
         self.call(async move { service::join(&socket, request).await }, move |app, result| {
             let went = goes && app.went(result.as_ref().err());
             match result {
@@ -222,9 +226,24 @@ impl<D: Desktop> App<D> {
                     app.changed();
                 }
                 Err(_) if went => app.render(None),
-                Err(failure) => app.failed(&failure),
+                Err(failure) => {
+                    let is_in = app.model.borrow().is_in(&failure);
+                    match is_in {
+                        Some(id) => app.leave(id, Some(again)),
+                        None => app.failed(&failure),
+                    }
+                }
             }
         });
+    }
+
+    /// Once the machine is out, and the service back.
+    fn rejoin(&self) {
+        if !self.model.borrow().is_away()
+            && let Some(request) = self.rejoining.take()
+        {
+            self.join(request);
+        }
     }
 
     fn activate(&self, id: String) {
@@ -340,25 +359,32 @@ impl<D: Desktop> App<D> {
         self.show_refusal();
     }
 
-    fn leave(&self, id: String) {
-        let Some(question) = self.model.borrow().leave_question(&id) else { return };
+    fn leave(&self, id: String, rejoin: Option<api::JoinRequest>) {
+        let rejoins = rejoin.is_some();
+        let Some(question) = self.model.borrow().leave_question(&id, rejoins) else { return };
         let asked = question.clone();
         let yes = move |app: &App<D>| {
-            let still = app.model.borrow().leave_question(&id).as_ref() == Some(&asked);
+            let still = app.model.borrow().leave_question(&id, rejoins).as_ref() == Some(&asked);
             // Asked again if it has come to take more, or less, than the question said.
-            if still { app.leave_now(id.clone()) } else { app.leave(id.clone()) }
+            let next = if still { App::leave_now } else { App::leave };
+            next(app, id.clone(), rejoin.clone());
         };
         self.desktop.confirm(leaving(question), Rc::new(yes));
     }
 
-    fn leave_now(&self, id: String) {
+    fn leave_now(&self, id: String, rejoin: Option<api::JoinRequest>) {
         let socket = self.socket.clone();
+        let rejoin = rejoin.map(|request| self.model.borrow().rejoin_request(request));
         let goes = self.go(Going::Out(id.clone()));
         self.call(async move { service::leave(&socket, id).await }, move |app, result| {
             let went = goes && app.went(result.as_ref().err());
             match result {
                 Err(failure) if !went => app.end_failed("leave", &failure),
-                _ => app.render(None),
+                _ => {
+                    app.render(None);
+                    app.rejoining.replace(rejoin);
+                    app.rejoin();
+                }
             }
         });
     }
@@ -391,6 +417,7 @@ impl<D: Desktop> App<D> {
     fn heard(&self, answer: Result<api::Status, Failure>) {
         let start = self.model.borrow_mut().heard(answer, SystemTime::now());
         self.changed();
+        self.rejoin();
         if start {
             let (socket, start_socket) = (self.socket.clone(), self.start_socket.clone());
             self.call(async move { service::start(&start_socket, &socket).await }, |app, result| {
