@@ -9,7 +9,8 @@ docker run -d --name $name --cgroupns private --cap-add NET_ADMIN --cap-add SYS_
     -c 'mount -o remount,rw /sys/fs/cgroup; exec env container=docker /sbin/init' > /dev/null
 trap 'docker rm -f $name > /dev/null' EXIT
 docker cp -q "$2" $name:/root/1.deb
-docker exec -i $name bash -eu <<'EOF'
+docker exec -i $name bash -Eeu <<'EOF'
+trap 'echo "failed: $BASH_COMMAND"' ERR
 says() { echo "== $*"; }
 fails() { if "$@" > /root/log 2>&1; then echo "it didn't fail: $*"; exit 1; fi; }
 apt() { DEBIAN_FRONTEND=noninteractive apt-get -y -qq -o Dpkg::Use-Pty=0 "$@" > /root/log 2>&1 || { tail -30 /root/log; return 1; }; }
