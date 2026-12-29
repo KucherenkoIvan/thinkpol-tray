@@ -31,7 +31,7 @@ It is GTK 4.14 and libadwaita 1.5, and builds in an image, on any machine with D
 
 The test installs, updates, breaks and removes the package in a container with systemd. `linux/pictures.py` takes pictures of it on Ubuntu's own desktop, on a screen that isn't there.
 
-The eye is open when connected, crossed out when not, red when no server answers and orange while the kill switch is off. While connecting its pupil spins; while an admin decides on a join request it is an hourglass.
+The eye is open when connected, crossed out when not, red when no server answers and orange while the kill switch is off. While connecting its pupil spins; while an admin decides on a join request it is an hourglass. In the panel on Linux neither moves.
 
 ## Without the service
 

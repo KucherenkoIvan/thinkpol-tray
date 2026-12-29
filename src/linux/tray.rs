@@ -34,6 +34,7 @@ const INTERFACES: &str = r#"<node>
   <method name="ContextMenu"><arg type="i" direction="in"/><arg type="i" direction="in"/></method>
   <method name="Activate"><arg type="i" direction="in"/><arg type="i" direction="in"/></method>
   <method name="SecondaryActivate"><arg type="i" direction="in"/><arg type="i" direction="in"/></method>
+  <method name="ProvideXdgActivationToken"><arg type="s" direction="in"/></method>
   <method name="Scroll"><arg type="i" direction="in"/><arg type="s" direction="in"/></method>
   <signal name="NewIcon"/>
   <signal name="NewToolTip"/>
@@ -72,6 +73,8 @@ pub struct Tray {
     entries: RefCell<Vec<Entry>>,
     revision: Cell<u32>,
     bus: RefCell<Option<gio::DBusConnection>>,
+    /// Comes with a click here, and lets a window come before the others.
+    pub token: RefCell<Option<String>>,
 }
 
 #[derive(Default)]
@@ -88,6 +91,7 @@ impl Tray {
             entries: RefCell::new(vec![Entry::default()]),
             revision: Cell::new(1),
             bus: RefCell::default(),
+            token: RefCell::default(),
         })
     }
 
@@ -117,9 +121,8 @@ impl Tray {
 
     pub fn show(&self, look: &Look) {
         let was = self.look.replace(Some(look.clone()));
-        let entries = entries(&menu::items(look));
         if was.is_none_or(|was| menu::items(&was) != menu::items(look)) {
-            self.entries.replace(entries);
+            self.entries.replace(entries(&menu::items(look)));
             self.revision.set(self.revision.get() + 1);
             self.signal(MENU_PATH, MENU, "LayoutUpdated", Some((self.revision.get(), 0i32).to_variant()));
         }
@@ -155,6 +158,10 @@ impl Tray {
         let entries = self.entries.borrow();
         let at = |id: i32| usize::try_from(id).ok().and_then(|id| entries.get(id));
         match method {
+            "ProvideXdgActivationToken" => {
+                self.token.replace(Some(arguments.get::<(String,)>()?.0));
+                None
+            }
             "Activate" | "SecondaryActivate" => {
                 glib::idle_add_once(|| app().reopen());
                 None

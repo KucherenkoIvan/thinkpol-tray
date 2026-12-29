@@ -6,7 +6,7 @@ new=/usr/lib/thinkpol/thinkpol
 installed=/usr/local/bin/thinkpol
 case "$1" in
 configure | abort-remove)
-    # An update that was cut off left its record: the next begins from what that replaced.
+    # After an update that was cut off with its thinkpol in place, the next one refuses.
     if [ -s /usr/local/bin/.thinkpol.update.lock ]; then
         $new service update -rollback || true
     fi

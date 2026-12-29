@@ -63,6 +63,14 @@ fn app() -> Rc<App> {
 
 /// Is the app from now on, or hands its command line to the one that is there.
 pub fn run(options: Options, calls: Handle) {
+    if options.socket == Options::default().socket
+        && installed()
+        && !in_group(None)
+        && in_group(Some(glib::user_name()))
+    {
+        let link = std::env::args().find(|argument| argument.starts_with(LINKS));
+        run_again(&mut through_group(), link);
+    }
     let application =
         adw::Application::builder().application_id(ID).flags(gio::ApplicationFlags::HANDLES_COMMAND_LINE).build();
     application.connect_startup(move |application| {
@@ -90,7 +98,7 @@ pub fn run(options: Options, calls: Handle) {
         }
         // An update has put another app there.
         if std::env::current_exe().is_ok_and(|exe| exe.to_string_lossy().ends_with(" (deleted)") && installed()) {
-            run_again(Command::new("/bin/sh").arg("-c"));
+            run_again(Command::new("/bin/sh").args(["-c", AGAIN]), app().model.borrow().link.clone());
         }
         glib::ExitCode::SUCCESS
     });
@@ -107,7 +115,7 @@ impl Desktop for Linux {
         if let Some(window) = self.window() {
             window.show(look, motion);
             if look.page != Page::Nothing && !window.window.is_visible() {
-                window.window.present();
+                self.raise(&window);
             }
         }
     }
@@ -120,7 +128,7 @@ impl Desktop for Linux {
         });
         window.show(look, None);
         if look.page != Page::Nothing || window.window.is_visible() {
-            return window.window.present();
+            return self.raise(&window);
         }
         let window = Rc::downgrade(&window);
         glib::timeout_add_local_once(OPENS_AFTER, move || {
@@ -157,7 +165,10 @@ impl Desktop for Linux {
                 yes(&app());
             }
         });
-        dialog.present(self.window().map(|window| window.window.clone()).as_ref());
+        let window = self.window();
+        // Asked from the eye's menu, it may be behind others.
+        window.iter().for_each(|window| self.raise(window));
+        dialog.present(window.map(|window| window.window.clone()).as_ref());
     }
 
     fn ask(&self, ask: Ask) {
@@ -165,8 +176,7 @@ impl Desktop for Linux {
             let answer = allow();
             Linux::post(move |app| {
                 if answer == Answer::Allowed {
-                    // A login that is older than the group's new member gets the group this way only.
-                    run_again(Command::new("/usr/bin/sg").args([GROUP, "-c"]));
+                    run_again(&mut through_group(), app.model.borrow().link.clone());
                 }
                 app.answered(ask, if answer == Answer::Cancelled { answer } else { Answer::Failed });
             });
@@ -199,20 +209,38 @@ impl Linux {
     fn window(&self) -> Option<Rc<Window>> {
         self.window.borrow().clone()
     }
+
+    fn raise(&self, window: &Window) {
+        if let Some(token) = self.tray.token.take() {
+            window.window.set_startup_id(&token);
+        }
+        window.window.present();
+    }
+}
+
+/// This run's groups, or those that the user's next login has.
+fn in_group(user: Option<std::ffi::OsString>) -> bool {
+    let groups = Command::new("/usr/bin/id").arg("-nG").args(user).output();
+    groups.is_ok_and(|out| String::from_utf8_lossy(&out.stdout).split_whitespace().any(|name| name == GROUP))
+}
+
+/// A login that is older than the group's new member gets the group this way only.
+/// It runs what it is given in the user's own shell, which may be none that `AGAIN` is for.
+fn through_group() -> Command {
+    let mut sg = Command::new("/usr/bin/sg");
+    sg.args([GROUP, "-c", &format!("/bin/sh -c '{AGAIN}'")]);
+    sg
 }
 
 /// Has the system ask for an administrator, unless the user is in the group already.
 fn allow() -> Answer {
-    let in_group = || {
-        let groups = Command::new("/usr/bin/id").arg("-nG").arg(glib::user_name()).output();
-        groups.is_ok_and(|out| String::from_utf8_lossy(&out.stdout).split_whitespace().any(|name| name == GROUP))
-    };
-    if in_group() {
+    let allowed = || in_group(Some(glib::user_name()));
+    if allowed() {
         return Answer::Allowed;
     }
     let asked = Command::new("/usr/bin/pkexec").arg("/usr/lib/thinkpol/allow-user").stdin(Stdio::null()).status();
     match asked.ok().and_then(|status| status.code()) {
-        Some(0) if in_group() => Answer::Allowed,
+        Some(0) if allowed() => Answer::Allowed,
         Some(126) => Answer::Cancelled,
         _ => Answer::Failed,
     }
@@ -220,9 +248,8 @@ fn allow() -> Answer {
 
 /// Ends this run for another one, and returns only if it can't. The other is a process
 /// of its own: GNOME's extension would take the eye of this one for the old.
-fn run_again(through: &mut Command) {
-    let link = app().model.borrow().link.clone().unwrap_or_default();
-    let error = through.arg(AGAIN).env("THINKPOL_LINK", link).exec();
+fn run_again(through: &mut Command, link: Option<String>) {
+    let error = through.env("THINKPOL_LINK", link.unwrap_or_default()).exec();
     eprintln!("running again: {error}");
 }
 

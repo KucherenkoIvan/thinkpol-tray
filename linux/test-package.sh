@@ -39,6 +39,7 @@ before=$(kept)
 apt install /root/1.deb
 runs
 stays
+[ "$(/usr/bin/thinkpol-tray --no-such-option 2>&1 | cut -d: -f1)" = usage ]
 
 says "an update"
 package 2

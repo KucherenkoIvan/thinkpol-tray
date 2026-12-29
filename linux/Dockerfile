@@ -2,7 +2,7 @@
 # so that it needs nothing newer.
 #   docker build --target build -t thinkpol-tray-build linux
 ARG UBUNTU=24.04
-FROM ubuntu:$UBUNTU AS build
+FROM --platform=linux/amd64 ubuntu:$UBUNTU AS build
 RUN apt-get update && apt-get install -y --no-install-recommends \
         ca-certificates curl gcc libadwaita-1-dev libc6-dev libprotobuf-dev pkg-config protobuf-compiler \
     && rm -rf /var/lib/apt/lists/*
@@ -11,7 +11,7 @@ RUN curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --component 
     && chmod -R a+rwX /opt/cargo
 
 # Ubuntu's own desktop on a screen that isn't there, for linux/pictures.py.
-FROM ubuntu:$UBUNTU AS desktop
+FROM --platform=linux/amd64 ubuntu:$UBUNTU AS desktop
 RUN apt-get update && apt-get install -y --no-install-recommends \
         adwaita-icon-theme dbus-user-session dconf-cli fonts-ubuntu gir1.2-gtk-4.0 gnome-shell gnome-shell-extension-appindicator \
         gsettings-ubuntu-schemas libadwaita-1-0 libgl1-mesa-dri librsvg2-common python3-gi \
