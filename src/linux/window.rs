@@ -12,7 +12,7 @@ use gtk::{gdk, gio, glib, pango};
 use super::{App, app};
 use crate::app::Desktop;
 use crate::eye::{self, Moment};
-use crate::menu::{self, ALLOW, Command, Item, SPLIT_TUNNELS};
+use crate::menu::{self, ALLOW, Command, Item, REPORT, SPLIT_TUNNELS};
 use crate::model::{Controls, EntryNode, Eye, Link, Look, Motion, Page, THIS_MACHINE, Tint, clean, machine_name};
 use crate::service::Action;
 use crate::service::api::{AddressAction, AddressRule, JoinRequest, Mode, TransportChoice};
@@ -90,6 +90,7 @@ impl Window {
         // Without an eye in the panel this is the one way to quit.
         let more = gio::Menu::new();
         more.append(Some("Refresh"), Some("win.refresh"));
+        more.append(Some(REPORT), Some("win.report"));
         more.append(Some("Quit thinkpol"), Some("win.quit"));
         let more = gtk::MenuButton::builder().icon_name("open-menu-symbolic").menu_model(&more).primary(true);
         header.pack_end(&more.tooltip_text("Menu").build());
@@ -142,7 +143,8 @@ impl Window {
                 }
             })
             .build();
-        window.add_action_entries([quit, refresh]);
+        let report = gio::ActionEntry::builder("report").activate(|_, _, _| app().command(Command::Report)).build();
+        window.add_action_entries([quit, refresh, report]);
         let this = Rc::new(Window {
             window,
             title,

@@ -984,7 +984,7 @@ fn the_menu_leaves_out_what_lan_doesnt_use() {
         commands
     };
     let act = |action| Command::Act(action);
-    let ends = [Command::Window, Command::Quit];
+    let ends = [Command::Window, Command::Report, Command::Quit];
     let mut wanted =
         vec![act(Action::Disconnect), act(Action::KillSwitch(false)), act(Action::AllowLocalNetwork(false))];
     wanted.push(act(Action::ConnectOnBoot(false)));
@@ -1007,4 +1007,13 @@ fn a_machines_name_is_one_a_space_takes() {
     assert_eq!(machine_name("Olya’s MacBook Pro (2)"), "olyas-macbook-pro-2");
     assert_eq!(machine_name("  Оля  "), "");
     assert_eq!(machine_name(&format!("{}-b", "a".repeat(62))), "a".repeat(62));
+}
+
+#[test]
+fn a_report_has_no_join_code() {
+    let mut model = hearing(&no_space());
+    model.joining(progress(JoinState::Waiting));
+    let look = model.look();
+    assert_eq!(look.says, "417 702");
+    assert!(look.for_a_report().contains(&look.title) && !look.for_a_report().contains("417"));
 }

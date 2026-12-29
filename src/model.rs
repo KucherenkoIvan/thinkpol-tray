@@ -82,6 +82,13 @@ pub struct Look {
 }
 
 impl Look {
+    /// Without the join code, which is what it says while an admin decides.
+    pub fn for_a_report(&self) -> String {
+        let says = (!matches!(self.page, Page::Joining { .. })).then_some(&self.says);
+        let all = [&self.title].into_iter().chain(says).chain(&self.failure).chain(&self.lines);
+        all.map(|line| clean(line)).collect::<Vec<_>>().join("\n")
+    }
+
     /// As the window has it: with the form for a link that waits.
     pub fn in_window(&self) -> Look {
         if !self.link_waits {

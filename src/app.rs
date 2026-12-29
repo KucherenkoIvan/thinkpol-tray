@@ -3,7 +3,7 @@
 //! calls to the service, which end back on it.
 
 use std::cell::RefCell;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, SystemTime};
 
@@ -12,6 +12,7 @@ use tokio::task::AbortHandle;
 
 use crate::menu::Command;
 use crate::model::{Answer, Ask, Going, Look, Model, Motion, Notice, Page, motion};
+use crate::report;
 use crate::service::{self, Action, Failure, api};
 
 /// Between two statuses while the window is open, and while it is closed.
@@ -37,6 +38,12 @@ pub trait Desktop: Sized + 'static {
     /// Where the machine goes, or None that it stays, for a window that is another run of
     /// the app, or for that run's icon.
     fn goes(&self, _: Option<&Going>) {}
+    /// Where the report is that it writes.
+    fn save_report(socket: &Path, shows: &str) -> std::io::Result<PathBuf> {
+        report::save(socket, shows)
+    }
+    /// Shows the file in its folder.
+    fn show_file(&self, _: &Path) {}
     fn kill_switch_told() -> Option<SystemTime>;
     fn keep_kill_switch_told(told: SystemTime);
     fn end(&self);
@@ -116,6 +123,7 @@ impl<D: Desktop> App<D> {
             Command::StopJoin => self.stop_join(),
             Command::Activate(id) => self.activate(id),
             Command::Leave(id) => self.leave(id),
+            Command::Report => self.report(),
             Command::Quit => self.quit(),
         }
     }
@@ -274,6 +282,15 @@ impl<D: Desktop> App<D> {
         }
         // Asks the service again at once.
         self.reopen();
+    }
+
+    fn report(&self) {
+        let (socket, shows) = (self.socket.clone(), self.with_look(Look::for_a_report));
+        let saving = self.calls.spawn_blocking(move || D::save_report(&socket, &shows));
+        self.call(async { saving.await.map_err(std::io::Error::other).flatten() }, |app, saved| match saved {
+            Ok(path) => app.desktop.show_file(&path),
+            Err(error) => app.refused(format!("Couldn’t save the report: {error}")),
+        });
     }
 
     fn stop_join(&self) {

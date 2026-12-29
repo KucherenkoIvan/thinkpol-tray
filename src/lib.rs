@@ -10,6 +10,7 @@ pub mod linux;
 pub mod mac;
 pub mod menu;
 pub mod model;
+pub mod report;
 pub mod service;
 #[cfg(windows)]
 pub mod win;

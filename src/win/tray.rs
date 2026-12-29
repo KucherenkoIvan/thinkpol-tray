@@ -2,6 +2,8 @@
 //! the links that are opened. It opens the window's run and never loads WinUI.
 
 use std::cell::{OnceCell, RefCell};
+use std::os::windows::process::CommandExt;
+use std::path::Path;
 use std::process::Command;
 use std::ptr::{null, null_mut};
 use std::rc::Rc;
@@ -171,6 +173,11 @@ impl Desktop for Tray {
 
     fn goes(&self, going: Option<&Going>) {
         mailbox::tell_going(self.mailbox(), going);
+    }
+
+    fn show_file(&self, path: &Path) {
+        // The quotes are for the path alone, which Explorer reads in its own way.
+        let _ = Command::new("explorer.exe").raw_arg(format!(r#"/select,"{}""#, path.display())).spawn();
     }
 
     fn kill_switch_told() -> Option<SystemTime> {
