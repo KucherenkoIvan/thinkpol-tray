@@ -11,10 +11,10 @@ use windows_sys::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
 use windows_sys::Win32::UI::Shell::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
-use super::eye::{self, Moment};
 use super::mailbox::{self, ICON};
 use super::{shown, taskbar_is_light, wide};
 use crate::app::{App, Desktop};
+use crate::eye::{self, Moment};
 use crate::menu::{self, Command, Item};
 use crate::model::{Eye, Look, Motion, Notice, Tint};
 

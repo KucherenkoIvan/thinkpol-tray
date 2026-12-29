@@ -19,7 +19,13 @@ const NOT_IN_PLACE_FOR: Duration = Duration::from_secs(10);
 const BETWEEN_STARTS: Duration = Duration::from_secs(20);
 const NO_SERVER_FOR: Duration = Duration::from_secs(60);
 /// The machine in a sentence, and as a title.
-pub const THIS_MACHINE: &str = if cfg!(windows) { "This PC" } else { "This Mac" };
+pub const THIS_MACHINE: &str = if cfg!(windows) {
+    "This PC"
+} else if cfg!(target_os = "macos") {
+    "This Mac"
+} else {
+    "This computer"
+};
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -642,10 +648,9 @@ impl Model {
                 Some(format!("{THIS_MACHINE} disconnects from the space, and the kill switch turns off."))
             }
             // It holds in no space too.
-            (true, _) => Some(format!(
-                "The kill switch turns off too, and {} uses the internet directly.",
-                THIS_MACHINE.replace("This", "this")
-            )),
+            (true, _) => {
+                Some(format!("The kill switch turns off too, and {} uses the internet directly.", this_machine()))
+            }
             (false, true) => Some(format!("{THIS_MACHINE} disconnects from the space.")),
             (false, false) => None,
         }
@@ -896,6 +901,10 @@ fn link_says(neighbor: &api::Neighbor) -> String {
     [transport, delay].into_iter().flatten().collect::<Vec<_>>().join(", ")
 }
 
+fn this_machine() -> String {
+    THIS_MACHINE.replace("This", "this")
+}
+
 fn lasted(since: SystemTime, now: SystemTime, long: Duration) -> bool {
     // A clock set back would otherwise put it off for as long.
     now.duration_since(since).map_or(true, |for_| for_ >= long)
@@ -1040,8 +1049,7 @@ fn words(name: &str, detail: &str) -> String {
         "kill_switch_not_enforced" => "Kill switch not in place",
         "kill_switch_unsupported" => "Kill switch not possible here",
         "membership_unknown" | "membership_check_failed" => "Group not checked",
-        "isolation_mismatch" if !cfg!(windows) => "The space has this Mac as a server",
-        "isolation_mismatch" => "The space has this PC as a server",
+        "isolation_mismatch" => return format!("The space has {} as a server", this_machine()),
         "no_exit" => "No exit offered",
         "no_space" => "In no space",
         "not_running" => "Not running",

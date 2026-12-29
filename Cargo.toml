@@ -24,6 +24,11 @@ objc2-foundation = "0.3"
 objc2-quartz-core = "0.3"
 objc2-user-notifications = "0.3"
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# No newer than Ubuntu 24.04's.
+adw = { package = "libadwaita", version = "0.9", features = ["v1_5"] }
+gtk = { package = "gtk4", version = "0.11", features = ["v4_14"] }
+
 [target.'cfg(windows)'.dependencies]
 windows-reactor = "0.101"
 windows-sys = { version = "0.101", features = [

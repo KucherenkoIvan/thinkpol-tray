@@ -14,9 +14,9 @@ use windows_sys::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpeci
 use windows_sys::Win32::UI::HiDpi::GetDpiForSystem;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
-use super::eye::{self, Moment};
 use super::pane::{App, Pane, app};
 use crate::app::{Question, Yes};
+use crate::eye::{self, Moment};
 use crate::menu::{self, ALLOW, Command, INSTALL, Item, SPLIT_TUNNELS};
 use crate::model::{self, Controls, EntryNode, Eye, Link, Look, Motion, THIS_MACHINE, Tint, clean, machine_name};
 use crate::service::Action;

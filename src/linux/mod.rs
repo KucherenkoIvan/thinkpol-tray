@@ -1,0 +1,177 @@
+//! The app on Linux, through GTK and libadwaita. Everything here runs on the main
+//! thread, but for the calls to the service, which end back on it.
+
+mod tray;
+mod window;
+
+use std::cell::{Cell, OnceCell, RefCell};
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use adw::prelude::*;
+use gtk::{gio, glib};
+use tokio::runtime::Handle;
+
+use crate::app::{Desktop, Question, Yes};
+use crate::model::{Answer, Ask, Look, Motion, Notice, clean};
+use tray::Tray;
+use window::Window;
+
+/// What the desktop has the app by: its file's name, its icon's, and its name on the bus.
+const ID: &str = "org.thinkpol.app";
+/// How a join link begins.
+pub const LINKS: &str = "thinkpol:";
+
+pub struct Options {
+    pub socket: PathBuf,
+    pub start_socket: PathBuf,
+}
+
+impl Default for Options {
+    fn default() -> Options {
+        Options { socket: "/run/thinkpol-api/api.sock".into(), start_socket: "/run/thinkpol-start.sock".into() }
+    }
+}
+
+pub type App = crate::app::App<Linux>;
+
+pub struct Linux {
+    application: adw::Application,
+    tray: Rc<Tray>,
+    window: RefCell<Option<Rc<Window>>>,
+    /// A question is open.
+    asking: Cell<bool>,
+}
+
+thread_local! {
+    /// The main thread's.
+    static APP: OnceCell<Rc<App>> = const { OnceCell::new() };
+}
+
+fn app() -> Rc<App> {
+    APP.with(|app| app.get().expect("the app is made before anything asks for it").clone())
+}
+
+/// Is the app from now on, or hands its command line to the one that is there.
+pub fn run(options: Options, calls: Handle) {
+    let application =
+        adw::Application::builder().application_id(ID).flags(gio::ApplicationFlags::HANDLES_COMMAND_LINE).build();
+    application.connect_startup(move |application| {
+        // It stays without a window.
+        std::mem::forget(application.hold());
+        let tray = Tray::new();
+        let linux = Linux {
+            application: application.clone(),
+            tray: tray.clone(),
+            window: RefCell::default(),
+            asking: Cell::default(),
+        };
+        let app = App::new(linux, options.socket.clone(), options.start_socket.clone(), calls.clone());
+        let _ = APP.with(|cell| cell.set(Rc::new(app)));
+        window::set_up(application);
+        if let Some(bus) = application.dbus_connection() {
+            tray.offer(&bus);
+        }
+    });
+    application.connect_command_line(|_, line| {
+        let mut arguments = line.arguments().into_iter().filter_map(|argument| argument.into_string().ok());
+        match arguments.find(|argument| argument.starts_with(LINKS)) {
+            Some(link) => app().link_opened(link),
+            None => app().reopen(),
+        }
+        glib::ExitCode::SUCCESS
+    });
+    application.run();
+}
+
+impl Desktop for Linux {
+    fn post(then: impl FnOnce(&App) + Send + 'static) {
+        glib::idle_add_once(move || then(&app()));
+    }
+
+    fn show(&self, look: &Look, motion: Option<Motion>) {
+        self.tray.show(look);
+        if let Some(window) = self.window() {
+            window.show(look, motion);
+        }
+    }
+
+    fn open_window(&self, look: &Look) {
+        let window = self.window().unwrap_or_else(|| {
+            let window = Window::new(&self.application);
+            self.window.replace(Some(window.clone()));
+            window
+        });
+        window.show(look, None);
+        window.window.present();
+    }
+
+    fn close_window(&self) {
+        if let Some(window) = self.window() {
+            window.window.close();
+        }
+    }
+
+    fn window_shows(&self) -> bool {
+        self.window.borrow().is_some()
+    }
+
+    fn confirm(&self, question: Question, yes: Yes<Linux>) {
+        if self.asking.replace(true) {
+            return;
+        }
+        let dialog = adw::AlertDialog::new(Some(&clean(&question.title)), Some(&clean(&question.says)));
+        dialog.add_responses(&[("cancel", "Cancel"), ("yes", question.yes)]);
+        dialog.set_close_response("cancel");
+        dialog.set_default_response(Some(if question.careful { "cancel" } else { "yes" }));
+        let appearance = match question.careful {
+            true => adw::ResponseAppearance::Destructive,
+            false => adw::ResponseAppearance::Suggested,
+        };
+        dialog.set_response_appearance("yes", appearance);
+        dialog.connect_response(None, move |_, response| {
+            app().desktop.asking.set(false);
+            if response == "yes" {
+                yes(&app());
+            }
+        });
+        dialog.present(self.window().map(|window| window.window.clone()).as_ref());
+    }
+
+    fn ask(&self, ask: Ask) {
+        // TP-443: polkit's question comes with the package.
+        Linux::post(move |app| app.answered(ask, Answer::Failed));
+    }
+
+    fn tell(&self, notice: Notice) {
+        self.application.send_notification(None, &gio::Notification::new(notice.text()));
+    }
+
+    fn kill_switch_told() -> Option<SystemTime> {
+        let told = std::fs::read_to_string(told_file()).ok()?.trim().parse().ok()?;
+        UNIX_EPOCH.checked_add(Duration::from_secs(told))
+    }
+
+    fn keep_kill_switch_told(told: SystemTime) {
+        let told = told.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+        let file = told_file();
+        // Without it the member is told once more.
+        let _ = file.parent().map(std::fs::create_dir_all);
+        let _ = std::fs::write(file, told.to_string());
+    }
+
+    fn end(&self) {
+        self.application.quit();
+    }
+}
+
+impl Linux {
+    fn window(&self) -> Option<Rc<Window>> {
+        self.window.borrow().clone()
+    }
+}
+
+fn told_file() -> PathBuf {
+    glib::user_state_dir().join("thinkpol").join("kill-switch-told")
+}
