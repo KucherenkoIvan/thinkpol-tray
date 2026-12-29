@@ -260,6 +260,7 @@ fn opened_at_a_login_it_stays_without_a_window_or_ends_unseen() {
     off.app.stay_or_end();
     off.next()(&off.app);
     assert!(off.app.desktop.ended.get() && off.app.desktop.looks.borrow().is_empty());
+    assert_eq!(off.app.desktop.at_login.get(), Some(false), "it opens at the next login too");
 
     // Somebody opens a link before it has ended.
     off.app.desktop.ended.set(false);

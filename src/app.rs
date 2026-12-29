@@ -113,7 +113,11 @@ impl<D: Desktop> App<D> {
             if app.watching.borrow().is_some() {
                 return;
             }
-            if stays { app.stay() } else { app.desktop.end() }
+            if stays {
+                return app.stay();
+            }
+            app.desktop.open_at_login(false);
+            app.desktop.end();
         });
     }
 
