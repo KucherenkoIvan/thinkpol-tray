@@ -78,6 +78,11 @@ fn width() -> i32 {
     (440.0 * (0.4 + 0.6 * text.max(1.0))) as i32
 }
 
+/// As high as it asks for now: it doesn't grow by itself.
+fn fit(window: &adw::ApplicationWindow) {
+    window.set_default_size(width(), -1);
+}
+
 impl Window {
     pub fn new(application: &adw::Application) -> Rc<Window> {
         let title = adw::WindowTitle::new("thinkpol", "");
@@ -124,7 +129,7 @@ impl Window {
                 if surface.state().contains(gdk::ToplevelState::FOCUSED) && !had_focus.replace(true) {
                     let window = window.clone();
                     glib::idle_add_local_once(move || {
-                        window.upgrade().inspect(|window| window.set_default_size(width(), -1));
+                        window.upgrade().inspect(fit);
                     });
                 }
             });
@@ -201,8 +206,7 @@ impl Window {
         }
         self.parts.replace(rows.parts);
         self.page.set_child(Some(&rows.all));
-        // As high as it asks for from now on.
-        self.window.set_default_size(width(), -1);
+        fit(&self.window);
     }
 
     /// The eye on its tile; what moves in it goes on over a change of the words only.
@@ -379,6 +383,9 @@ impl Rows {
                 shown.push((says, bad, row));
             }
             group.set_visible(!shown.is_empty());
+            if let Some(window) = app().desktop.window() {
+                fit(&window.window);
+            }
         });
     }
 
