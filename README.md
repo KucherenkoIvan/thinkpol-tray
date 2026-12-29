@@ -50,6 +50,7 @@ A debug build also draws itself, light and dark, into PNG files: `--shot PATH wi
 ## The code
 
 - `src/service.rs`, `src/model.rs`, `src/menu.rs`: the calls, what the app shows for what the service answers, and the menu's contents. They draw nothing; `src/service/` has each system's way to the service.
+- `src/report.rs`: Save report has the installed thinkpol write it (`thinkpol report -save`), and writes a few lines itself where that can't.
 - `src/mac/`: AppKit, through [objc2](https://github.com/madsmtm/objc2).
 - `src/win/`: the icon and its menu, which run all day, and the window, a second run of the program that ends when it is closed. WinUI, through [windows-reactor](https://crates.io/crates/windows-reactor), is only in the window's. `install.rs` is the step that asks for an administrator.
 - `src/linux/`: GTK and libadwaita. `tray.rs` is the eye and its menu over D-Bus, for a desktop that shows StatusNotifierItem; without one the window does everything. `linux/package/` is what the package has besides the two programs.
