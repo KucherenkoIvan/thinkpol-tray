@@ -24,7 +24,7 @@ package() {
     if [ -n "${2-}" ]; then echo "$2" > /root/tree/usr/lib/thinkpol/thinkpol; else echo "$1" >> /root/tree/usr/lib/thinkpol/thinkpol; fi
     dpkg-deb -b /root/tree "/root/$1.deb" > /dev/null
 }
-runs() { cmp -s /usr/lib/thinkpol/thinkpol /usr/local/bin/thinkpol && systemctl is-active -q thinkpol && answers; }
+runs() { cmp -s /usr/lib/thinkpol/thinkpol /usr/local/bin/thinkpol && answers && systemctl is-active -q thinkpol; }
 
 until [ -S /run/dbus/system_bus_socket ]; do sleep 0.2; done
 systemctl is-system-running --wait > /dev/null || true
@@ -66,8 +66,8 @@ exit 1'
 old=$(sha256sum < /usr/local/bin/thinkpol)
 fails dpkg -i /root/4.deb
 [ "$old" = "$(sha256sum < /usr/local/bin/thinkpol)" ]
-systemctl is-active -q thinkpol
 answers
+systemctl is-active -q thinkpol
 stays
 package 5
 apt install /root/5.deb
