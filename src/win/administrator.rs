@@ -51,6 +51,7 @@ pub fn uninstall() {
 
 /// Runs it as an administrator and waits for its end, which its own message puts off for
 /// five minutes at most. Windows' windows are over this one.
+#[allow(clippy::not_unsafe_ptr_arg_deref)] // a window's handle, not a pointer
 pub fn run(window: HWND, program: &Path, arguments: &str) -> Answer {
     let directory = known(&FOLDERID_System);
     let [verb, file, arguments, directory] =
