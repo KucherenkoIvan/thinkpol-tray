@@ -180,8 +180,13 @@ impl Window {
         }
         self.parts.replace(rows.parts);
         self.page.set_child(Some(&rows.all));
-        // As high as it asks for from now on.
-        self.window.set_default_size(width(), -1);
+        // As high as it asks for from now on. Asked for before the desktop has given a new
+        // window its first size, that one would stay.
+        let window = self.window.clone();
+        self.page.add_tick_callback(move |_, _| {
+            window.set_default_size(width(), -1);
+            glib::ControlFlow::Break
+        });
     }
 
     /// The eye on its tile; what moves in it goes on over a change of the words only.
