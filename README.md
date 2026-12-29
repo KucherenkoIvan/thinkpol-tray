@@ -8,10 +8,10 @@ The desktop app of [thinkpol-vpn](https://github.com/KucherenkoIvan/thinkpol-vpn
 
 The build needs `protoc`. The app needs macOS 14.
 
-    make windows  # target/windows/thinkpol: the folder that somebody gets
+    make windows  # target/windows/thinkpol-setup.exe: the file that somebody gets
     make lint-windows
 
-These build on the Mac too, or on Linux. They need [llvm-mingw](https://github.com/mstorsjo/llvm-mingw) on the PATH and `rustup target add x86_64-pc-windows-gnullvm`; `make windows` also needs Go and a thinkpol-vpn checkout beside this one, or `VPN=PATH`. The folder has the app, WinUI's own files, `thinkpol.exe`, the licences and a list of every file's hash. Install in the app copies it to Program Files and checks each file on the way. Without `make windows` the app has no hashes and refuses to install.
+These build on the Mac too, or on Linux. They need [llvm-mingw](https://github.com/mstorsjo/llvm-mingw) on the PATH and `rustup target add x86_64-pc-windows-gnullvm`; `make windows` also needs Go and a thinkpol-vpn checkout beside this one, or `VPN=PATH`. In the setup are the app, WinUI's own files, `thinkpol.exe`, the licences and a list of every file's hash. It unpacks them to a new folder and has that `thinkpol.exe` copy them to Program Files as an administrator, which checks each file on the way. Without `make windows` nothing is in it, and it installs nothing.
 
 ### Linux
 
@@ -51,7 +51,7 @@ A debug build also draws itself, light and dark, into PNG files: `--shot PATH wi
 
 - `src/service.rs`, `src/model.rs`, `src/menu.rs`: the calls, what the app shows for what the service answers, and the menu's contents. They draw nothing; `src/service/` has each system's way to the service.
 - `src/mac/`: AppKit, through [objc2](https://github.com/madsmtm/objc2).
-- `src/win/`: the icon and its menu, which run all day, and the window, a second run of the program that ends when it is closed. WinUI, through [windows-reactor](https://crates.io/crates/windows-reactor), is only in the window's. `install.rs` is the step that asks for an administrator.
+- `src/win/`: the icon and its menu, which run all day, and the window, a second run of the program that ends when it is closed. WinUI, through [windows-reactor](https://crates.io/crates/windows-reactor), is only in the window's. `administrator.rs` has what asks for an administrator.
 - `src/linux/`: GTK and libadwaita. `tray.rs` is the eye and its menu over D-Bus, for a desktop that shows StatusNotifierItem; without one the window does everything. `linux/package/` is what the package has besides the two programs.
-- `windows/pack.py` makes the folder.
+- `windows/setup/` is the setup, and `windows/pack.py` makes it.
 - `proto/localapi.proto` is thinkpol-vpn's `proto/thinkpol/localapi/v1/localapi.proto` as of its commit b8ac36ed.

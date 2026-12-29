@@ -13,11 +13,10 @@ use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
 use windows_sys::Win32::Security::{GetTokenInformation, TOKEN_QUERY, TOKEN_USER, TokenUser};
 use windows_sys::Win32::System::Com::{CoInitializeEx, CoTaskMemFree};
-use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RegDeleteTreeW};
 use windows_sys::Win32::System::Threading::*;
 use windows_sys::Win32::UI::Shell::*;
 
-use super::{OURS, dialog, text, wide};
+use super::{dialog, text, wide};
 use crate::app::Question;
 use crate::model::{Answer, answer};
 
@@ -41,7 +40,6 @@ pub fn uninstall() {
         careful: false,
     };
     let Some(spaces) = dialog::ask(&question, Some("Remove this PC’s spaces and keys too")) else { return };
-    unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, wide(OURS).as_ptr()) };
     let arguments = if spaces { "service uninstall -window -spaces" } else { "service uninstall -window" };
     match run(null_mut(), &installed("thinkpol.exe"), arguments) {
         Answer::Cancelled => dialog::say("thinkpol wasn’t removed", REFUSED),
@@ -50,7 +48,8 @@ pub fn uninstall() {
     }
 }
 
-/// Runs it as an administrator and waits for its end. Windows' windows are over this one.
+/// Runs it as an administrator and waits for its end, which its own message puts off for
+/// five minutes at most. Windows' windows are over this one.
 pub fn run(window: HWND, program: &Path, arguments: &str) -> Answer {
     let directory = known(&FOLDERID_System);
     let [verb, file, arguments, directory] =
@@ -70,10 +69,10 @@ pub fn run(window: HWND, program: &Path, arguments: &str) -> Answer {
             Err(io::Error::last_os_error())
         } else {
             let mut code = u32::MAX;
-            WaitForSingleObject(info.hProcess, INFINITE);
+            let ended = WaitForSingleObject(info.hProcess, 15 * 60_000) == WAIT_OBJECT_0;
             GetExitCodeProcess(info.hProcess, &mut code);
             CloseHandle(info.hProcess);
-            Ok(code)
+            if ended { Ok(code) } else { Err(io::ErrorKind::TimedOut.into()) }
         }
     })
 }

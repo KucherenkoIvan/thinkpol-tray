@@ -76,23 +76,14 @@ fn resources(name: &str, more: &str) -> std::io::Result<()> {
     let icon = eye::ico(model::Eye::Open, &sides, 0xff_ff_ff, Some(0x0a_6b_ff), eye::Moment::REST);
     std::fs::write(out.join("thinkpol.ico"), icon)?;
     let script = format!(
-        r#"1 ICON "thinkpol.ico"
-{more}1 VERSIONINFO
-BEGIN
-BLOCK "StringFileInfo"
-BEGIN
-BLOCK "040904b0"
-BEGIN
-VALUE "FileDescription", "{name}"
-VALUE "ProductName", "thinkpol"
-END
-END
-BLOCK "VarFileInfo"
-BEGIN
-VALUE "Translation", 0x409, 1200
-END
-END
-"#
+        concat!(
+            "1 ICON \"thinkpol.ico\"\n{more}1 VERSIONINFO\nBEGIN\n",
+            "BLOCK \"StringFileInfo\"\nBEGIN\nBLOCK \"040904b0\"\nBEGIN\n",
+            "VALUE \"FileDescription\", \"{name}\"\nVALUE \"ProductName\", \"thinkpol\"\n",
+            "END\nEND\nBLOCK \"VarFileInfo\"\nBEGIN\nVALUE \"Translation\", 0x409, 1200\nEND\nEND\n",
+        ),
+        name = name,
+        more = more
     );
     std::fs::write(out.join("app.rc"), script)?;
     let done = Command::new("llvm-windres").args(["-F", "pe-x86-64", "app.rc", "app.o"]).current_dir(&out).status()?;
