@@ -78,7 +78,7 @@ impl Window {
         let scrolled = gtk::ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::Never)
             .propagate_natural_height(true)
-            .child(&adw::Clamp::builder().maximum_size(560).child(&page).build())
+            .child(&adw::Clamp::builder().maximum_size(560).tightening_threshold(560).child(&page).build())
             .build();
         let all = adw::ToolbarView::new();
         all.add_top_bar(&header);
@@ -572,7 +572,7 @@ impl Rows {
         digits.set_margin_top(18);
         digits.set_margin_bottom(18);
         let until = label("", &["dim-label"]);
-        let code = gtk::ListBoxRow::builder().child(&digits).activatable(false).focusable(false).build();
+        let code = adw::PreferencesRow::builder().child(&digits).activatable(false).focusable(false).build();
         let whom = label("whoever sent the join link", &["dim-label"]);
         self.group(
             "",

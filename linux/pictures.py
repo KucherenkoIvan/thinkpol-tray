@@ -114,13 +114,11 @@ def main():
     )
     until("the shell is up", lambda: shell("Main.layoutManager._startingUp === false"))
     shell("Main.overview.hide(); true")
-    # The first click of a new pointer is lost.
     shell(
         "const seat = imports.gi.Clutter.get_default_backend().get_default_seat();"
         "global.pointer = seat.create_virtual_device(imports.gi.Clutter.InputDeviceType.POINTER_DEVICE); true"
     )
-    click(900, 900)
-    display = os.environ | {"WAYLAND_DISPLAY": "wayland-0"}
+    display = os.environ | {"WAYLAND_DISPLAY": "wayland-0", "ADW_DISABLE_PORTAL": "1"}
     standin = subprocess.Popen(
         ["/target/debug/examples/standin", f"{SOCKETS}/api.sock", "connected"],
         stdin=subprocess.PIPE,
@@ -139,6 +137,8 @@ def main():
         runs = subprocess.Popen(app, stdout=log, stderr=log, env=display)
         x, y, wide, high = until("the window is there", window)
         time.sleep(3)
+        # The first click in a window may be lost.
+        click(x + 30, y + 20)
         if does == "eye":
             shell(
                 "const item = Object.entries(Main.panel.statusArea).find(([name]) => name.startsWith('appindicator'));"
