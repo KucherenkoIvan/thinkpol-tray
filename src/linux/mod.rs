@@ -173,5 +173,5 @@ impl Linux {
 }
 
 fn told_file() -> PathBuf {
-    glib::user_state_dir().join("thinkpol").join("kill-switch-told")
+    glib::user_data_dir().join("thinkpol").join("kill-switch-told")
 }
