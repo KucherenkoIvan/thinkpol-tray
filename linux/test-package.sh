@@ -32,7 +32,6 @@ says "over a thinkpol that somebody set up by hand"
 package 1
 /root/tree/usr/lib/thinkpol/thinkpol service install -user= -mode lan > /dev/null
 answers
-thinkpol connect-on-boot on > /dev/null
 echo "a key" > /etc/thinkpol/of-the-member
 before=$(kept)
 apt install /root/1.deb

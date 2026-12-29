@@ -54,7 +54,8 @@ menubutton.transports label { font-weight: normal; }
 row.node .subtitle { opacity: 1; }
 list.boxed-list > row > box.header { min-height: calc(20px + 1.1em); }
 list.boxed-list > row > box.header > box.title { margin-top: 2px; margin-bottom: 2px; border-spacing: 0; }
-headerbar { min-height: 40px; }
+headerbar { min-height: 0; }
+headerbar > windowhandle > box { padding-top: 3px; padding-bottom: 3px; }
 preferencesgroup > box { border-spacing: 2px; }
 preferencesgroup > box > box.header.single-line { min-height: 22px; }
 ";
@@ -87,7 +88,7 @@ impl Window {
         more.append(Some("Quit thinkpol"), Some("win.quit"));
         let more = gtk::MenuButton::builder().icon_name("open-menu-symbolic").menu_model(&more).primary(true);
         header.pack_end(&more.tooltip_text("Menu").build());
-        let page = adw::Bin::builder().margin_start(16).margin_end(16).margin_top(0).margin_bottom(14).build();
+        let page = adw::Bin::builder().margin_start(16).margin_end(16).margin_bottom(12).build();
         let scrolled = gtk::ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::Never)
             .propagate_natural_height(true)
