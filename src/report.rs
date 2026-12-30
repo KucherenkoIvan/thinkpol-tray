@@ -42,7 +42,7 @@ pub fn save_by(programs: &[PathBuf], socket: &Path, shows: &str, folders: &[Path
     let now = prost_types::Timestamp::from(SystemTime::now()).to_string();
     let text = format!(
         "thinkpol report, {now}\napp: {}, {} {}\n\nThe thinkpol command wrote no report: {why}\n\nThe app shows:\n{shows}\n",
-        env!("CARGO_PKG_VERSION"),
+        option_env!("THINKPOL_VERSION").unwrap_or("dev"),
         std::env::consts::OS,
         std::env::consts::ARCH,
     );

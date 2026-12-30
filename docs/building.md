@@ -31,7 +31,7 @@ The app is GTK 4.14 and libadwaita 1.5. It builds in an image, on any machine wi
     docker build --target build -t thinkpol-tray-build linux
     linux/build.sh cargo build
     linux/build.sh cargo clippy --lib --bins --tests --example standin -- -D warnings
-    linux/pack.sh ../thinkpol-vpn   # target/linux/thinkpol.deb; needs Go
+    linux/pack.sh ../thinkpol-vpn   # target/linux/thinkpol.deb; needs Go, Rust and Python 3
 
     docker build --target desktop -t thinkpol-tray-desktop linux
     linux/test-package.sh thinkpol-tray-desktop target/linux/thinkpol.deb
@@ -39,6 +39,10 @@ The app is GTK 4.14 and libadwaita 1.5. It builds in an image, on any machine wi
 The test installs, updates, breaks and removes the package in a container with systemd. `linux/pictures.py` takes pictures of it on Ubuntu's own desktop, on a screen that isn't there.
 
 Opened on Ubuntu 24.04 or later, `thinkpol.deb` is installed by App Center. Then open thinkpol from the applications and press **Allow this user**, once. A newer package installs over it the same way. Removing it leaves the keys and the settings.
+
+## A version's files
+
+On a Mac with all of the above, `make release` makes the files for all three systems, with their checksums, in `dist/`. This checkout and thinkpol-vpn's have to be at the same version tag, with nothing changed in them. `make release VERSION=v0.5.0-try` is for trying it without a tag.
 
 ## The stand-in
 
@@ -57,5 +61,5 @@ A debug build also draws itself, light and dark, into PNG files: `--shot PATH wi
 - `src/mac/`: AppKit, through [objc2](https://github.com/madsmtm/objc2). `administrator.rs` has what asks for an administrator.
 - `src/win/`: the icon and its menu, which run all day, and the window, a second run of the program that ends when it is closed. WinUI, through [windows-reactor](https://crates.io/crates/windows-reactor), is only in the window's. `administrator.rs` has what asks for an administrator.
 - `src/linux/`: GTK and libadwaita. `tray.rs` is the eye and its menu over D-Bus, for a desktop that shows StatusNotifierItem; without one the window does everything. `linux/package/` is what the package has besides the two programs.
-- `windows/setup/` is the setup, and `windows/pack.py` makes it. `licences.py` collects the licences for it and for the Mac's app.
+- `windows/setup/` is the setup, and `windows/pack.py` makes it. The licences for every system come from thinkpol-vpn's `release/files.py`.
 - `proto/localapi.proto` is thinkpol-vpn's `proto/thinkpol/localapi/v1/localapi.proto` as of its commit 28b9e4e8.

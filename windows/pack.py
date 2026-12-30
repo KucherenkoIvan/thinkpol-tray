@@ -6,17 +6,17 @@ licences, and files.sha256 with every other file's hash.
     pack.py THINKPOL-VPN
 """
 
-import hashlib, io, json, os, shutil, sys, tarfile, tempfile, urllib.request, zipfile
+import hashlib, io, json, os, shutil, subprocess, sys, tarfile, tempfile, urllib.request, zipfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(HERE))
-sys.dont_write_bytecode = True
-from licences import licences, says, write
-
 TARGET = "x86_64-pc-windows-gnullvm"
 OUT = HERE / "target/windows/thinkpol"
 CARGOS_OWN = {"build", "deps", "examples", "incremental"}
+
+
+def says(*command, cwd=HERE, **env):
+    return subprocess.run(command, cwd=cwd, env=os.environ | env, check=True, stdout=subprocess.PIPE, text=True).stdout
 
 
 def build(package, **env):
@@ -56,16 +56,33 @@ class Package(io.RawIOBase):
         return max(n, 0)
 
 
-def microsofts(vpn):
-    """And Wintun's, as licences has the others."""
+def others(vpn):
+    """Whose licences no tool lists, and their texts."""
     with zipfile.ZipFile(next((vpn / "bin").glob("wintun-*.zip"))) as wintun:
-        yield "Wintun", [wintun.read("wintun/LICENSE.txt").decode()]
+        yield "Wintun", wintun.read("wintun/LICENSE.txt").decode()
+    mingw = Path(shutil.which("llvm-windres")).resolve().parent.parent
+    yield "LLVM's runtime", (mingw / "LICENSE.TXT").read_text()
+    yield "mingw-w64's runtime", (mingw / "x86_64-w64-mingw32/share/mingw32/COPYING.MinGW-w64-runtime.txt").read_text()
     # The build keeps nothing of Microsoft's packages but the files, so these are read there.
     cache = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"), "windows-reactor-setup/temp/v1")
-    for package in sorted(cache.glob("Microsoft.*[0-9]")):
+    packages = sorted(cache.glob("Microsoft.*[0-9]"))
+    if not packages:
+        sys.exit(f"{cache} has none of Microsoft's packages, whose licences go along: build without target/")
+    for package in packages:
         with zipfile.ZipFile(io.BufferedReader(Package(*package.name.split("-", 1)), 1 << 16)) as nuget:
             names = [n for n in nuget.namelist() if n.lower() in ("license.txt", "notice.txt")]
-            yield package.name, [nuget.read(name).decode("utf-8-sig") for name in names]
+            yield package.name, "\n\n".join(nuget.read(name).decode("utf-8-sig") for name in names)
+
+
+def licences(vpn):
+    with tempfile.TemporaryDirectory() as at:
+        given = []
+        for name, text in others(vpn):
+            file = Path(at, name)
+            file.write_text(text)
+            given += ["--other", name, file]
+        return says(sys.executable, "-B", vpn / "release/files.py", "licences", "--text", "LICENSE", "--text", vpn / "LICENSE",
+                    *given, "--cargo", ".", TARGET, "--go", vpn, "./cmd/thinkpol", "windows/amd64")
 
 
 def main():
@@ -81,7 +98,7 @@ def main():
             shutil.copy(file, OUT)
     shutil.copy(built / "thinkpol-tray.exe", OUT)
     shutil.copy(vpn / "bin/thinkpol.exe", OUT)
-    write([*licences(vpn, TARGET, "windows", "wintun_embed"), *microsofts(vpn)], OUT / "licences.txt")
+    (OUT / "licences.txt").write_text(licences(vpn))
 
     files = sorted(f for f in OUT.rglob("*") if f.is_file())
     sums = [f"{hashlib.sha256(f.read_bytes()).hexdigest()}  {f.relative_to(OUT).as_posix()}\n" for f in files]
