@@ -1,7 +1,7 @@
 //! The app on the Mac. Everything here runs on the main thread, but for the
 //! calls to the service, which end back on it.
 
-mod allow;
+mod administrator;
 mod bar;
 mod controls;
 pub mod eye;
@@ -36,7 +36,7 @@ use objc2_user_notifications::{
 use tokio::runtime::Handle;
 
 use crate::app::{Desktop, Question, Yes};
-use crate::model::{Eye, Look, Motion, Notice, clean};
+use crate::model::{Bundled, Eye, Look, Motion, Notice, Offer, clean};
 use bar::Bar;
 use window::Window;
 
@@ -45,6 +45,8 @@ pub struct Options {
     pub start_socket: PathBuf,
     #[cfg(debug_assertions)]
     pub shot: Option<shot::Shot>,
+    #[cfg(debug_assertions)]
+    pub bundled: Option<Bundled>,
 }
 
 impl Default for Options {
@@ -54,10 +56,15 @@ impl Default for Options {
             start_socket: "/private/var/run/org.thinkpol.start.sock".into(),
             #[cfg(debug_assertions)]
             shot: None,
+            #[cfg(debug_assertions)]
+            bundled: None,
         }
     }
 }
 
+#[cfg(debug_assertions)]
+pub use administrator::in_applications;
+pub use administrator::takes_code;
 #[cfg(debug_assertions)]
 pub use shot::Shot;
 
@@ -69,6 +76,8 @@ pub struct Mac {
     window: RefCell<Option<Retained<Window>>>,
     #[cfg(debug_assertions)]
     shot: Option<Shot>,
+    #[cfg(debug_assertions)]
+    bundled: Option<Bundled>,
 }
 
 thread_local! {
@@ -185,9 +194,29 @@ impl Desktop for Mac {
     }
 
     fn ask(&self) {
-        let answer = allow::ask(self.mtm);
+        let answer = administrator::allow(self.mtm);
         // After the refusals that came while the question was open.
         Mac::post(move |app| app.answered(answer));
+    }
+
+    fn bundled(&self) -> Option<Bundled> {
+        #[cfg(debug_assertions)]
+        if self.bundled.is_some() {
+            return self.bundled.clone();
+        }
+        administrator::bundled()
+    }
+
+    fn install(&self, offer: Offer) {
+        // Once the window says so: it stands still from then on.
+        DispatchQueue::main().exec_async(move || {
+            let mac = &app().desktop;
+            if let Some(window) = mac.window() {
+                window.draw();
+            }
+            let answer = administrator::install(offer, mac.mtm);
+            Mac::post(move |app| app.answered(answer));
+        });
     }
 
     fn tell(&self, notice: Notice) {
@@ -291,6 +320,8 @@ pub fn run(options: Options, calls: Handle) {
         window: RefCell::default(),
         #[cfg(debug_assertions)]
         shot: options.shot,
+        #[cfg(debug_assertions)]
+        bundled: options.bundled,
     };
     let _ = APP.with(|cell| cell.set(Rc::new(App::new(mac, socket, start_socket, calls))));
     let delegate: Retained<Delegate> = unsafe { msg_send![Delegate::alloc(mtm), init] };

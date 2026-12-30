@@ -78,6 +78,8 @@ pub struct Look {
     pub spaces: Vec<Space>,
     /// A link was opened in a space, which goes on until the member joins.
     pub link_waits: bool,
+    /// What the app can do with the service that it brings.
+    pub offer: Option<Offer>,
     pub page: Page,
 }
 
@@ -220,6 +222,43 @@ impl Notice {
     }
 }
 
+/// The service that the app has in itself.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Bundled {
+    pub version: String,
+    /// The app is where it stays, and may install it.
+    pub in_applications: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Offer {
+    Install,
+    /// In place of an older one that runs.
+    Update,
+}
+
+impl Offer {
+    pub fn label(self) -> &'static str {
+        match self {
+            Offer::Install => "Install",
+            Offer::Update => "Update",
+        }
+    }
+}
+
+/// Whether one version of the service comes after another: v1.2.3, or v1.2.3-4-gabcdef for
+/// the fourth commit after it. False where either says less than that.
+pub fn is_newer(version: &str, than: &str) -> bool {
+    let read = |version: &str| {
+        let version = version.strip_prefix('v')?;
+        let (release, rest) = version.split_once(['-', '+']).unwrap_or((version, ""));
+        let release = release.split('.').map(|part| part.parse().ok()).collect::<Option<Vec<u32>>>()?;
+        let commits = rest.split_once("-g").and_then(|(commits, _)| commits.parse::<u32>().ok());
+        (release.len() == 3).then_some((release, commits.unwrap_or(0)))
+    };
+    matches!((read(version), read(than)), (Some(version), Some(than)) if version > than)
+}
+
 /// How an administrator answered the system's question.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Answer {
@@ -300,6 +339,10 @@ pub struct Model {
     failure: Option<String>,
     /// An administrator is being asked to allow this user.
     pub asking: bool,
+    /// None where a package or a setup brings it.
+    pub bundled: Option<Bundled>,
+    /// An administrator is being asked to install it, or it is being installed.
+    pub installing: Option<Offer>,
     /// When transports were last picked.
     picked: Option<SystemTime>,
 
@@ -332,6 +375,8 @@ impl Model {
             last_id: 0,
             failure: None,
             asking: false,
+            bundled: None,
+            installing: None,
             picked: None,
             link: None,
             join: None,
@@ -535,11 +580,16 @@ impl Model {
     pub fn asked(&mut self, answer: Answer) {
         self.asking = false;
         self.failure = None;
+        let what = match self.installing.take() {
+            None => "allow this user",
+            Some(Offer::Install) => "install",
+            Some(Offer::Update) => "update",
+        };
         match answer {
             Answer::Allowed => self.service = Service::Looking,
             Answer::Cancelled => {}
-            Answer::Failed(why) if why.is_empty() => self.failure = Some("Couldn’t allow this user".into()),
-            Answer::Failed(why) => self.failure = Some(format!("Couldn’t allow this user: {why}")),
+            Answer::Failed(why) if why.is_empty() => self.failure = Some(format!("Couldn’t {what}")),
+            Answer::Failed(why) => self.failure = Some(shortened(&format!("Couldn’t {what}: {why}"))),
         }
     }
 
@@ -716,6 +766,23 @@ impl Model {
     }
 
     pub fn look(&self) -> Look {
+        let mut look = self.state();
+        let Some(bundled) = &self.bundled else { return look };
+        let offer = match &self.service {
+            _ if self.installing.is_some() || self.away.is_some() => None,
+            Service::Failed(Failure::NotInstalled) => Some(Offer::Install),
+            Service::Answers(status) if is_newer(&bundled.version, &status.agent_version) => Some(Offer::Update),
+            _ => None,
+        };
+        if bundled.in_applications {
+            look.offer = offer;
+        } else if offer.is_some() {
+            look.lines.push("Quit, then move thinkpol to Applications".into());
+        }
+        look
+    }
+
+    fn state(&self) -> Look {
         let nothing = |eye, says: String| Look {
             eye,
             tint: Tint::Plain,
@@ -726,8 +793,12 @@ impl Model {
             kill_switch: None,
             spaces: vec![],
             link_waits: false,
+            offer: None,
             page: Page::Nothing,
         };
+        if let Some(offer) = self.installing {
+            return nothing(Eye::Busy, if offer == Offer::Install { "Installing…" } else { "Updating…" }.into());
+        }
         if let Some(Away { going, name, ended, .. }) = &self.away {
             match going {
                 Going::To(_) => {
@@ -806,6 +877,7 @@ impl Model {
                 .then(|| self.pending.iter().all(|(_, action)| *action != Action::KillSwitch(false))),
             spaces: spaces(status),
             link_waits: false,
+            offer: None,
             page,
         }
     }
@@ -852,7 +924,7 @@ impl Model {
         let shows_links = matches!(eye, Eye::Open | Eye::Alarm) && status.connection() == ConnectionState::Running;
         let page = Page::Space(self.controls(status, lan, shows_links));
         let (failure, link_waits) = (self.failure.clone(), self.link.is_some());
-        Look { eye, tint, title, says, failure, lines, kill_switch: None, spaces, link_waits, page }
+        Look { eye, tint, title, says, failure, lines, kill_switch: None, spaces, link_waits, offer: None, page }
     }
 
     fn controls(&self, status: &Status, lan: bool, shows_links: bool) -> Controls {
@@ -1124,6 +1196,15 @@ fn words(name: &str, detail: &str) -> String {
 pub fn clean(text: &str) -> String {
     let hidden = |c| matches!(c, '\u{ad}' | '\u{61c}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}');
     text.chars().filter(|&c| !c.is_control() && !hidden(c)).take(100).collect()
+}
+
+/// With its middle left out where it is longer than [clean] shows: the reason is at the end.
+fn shortened(text: &str) -> String {
+    let all: Vec<char> = text.chars().collect();
+    if all.len() <= 100 {
+        return text.into();
+    }
+    all[..45].iter().chain(&['…']).chain(&all[all.len() - 54..]).collect()
 }
 
 /// The machine's own name as a space takes one: small letters, digits and

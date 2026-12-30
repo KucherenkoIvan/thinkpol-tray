@@ -1,6 +1,6 @@
 //! What the menu holds, for the systems' own menus to show.
 
-use crate::model::{Controls, Look, Page, Space};
+use crate::model::{Controls, Look, Offer, Page, Space};
 use crate::service::Action;
 
 /// The split tunnels by the service's names, and as the app calls them.
@@ -40,6 +40,7 @@ pub enum Command {
     Act(Action),
     Window,
     Allow,
+    Install(Offer),
     StopJoin,
     /// The spaces are told by their ids.
     Activate(String),
@@ -55,6 +56,9 @@ pub fn items(look: &Look) -> Vec<Item> {
     }
     items.extend(look.failure.iter().chain(&look.lines).cloned().map(Item::Line));
     items.push(Item::Separator);
+    if let Some(offer) = look.offer {
+        items.extend([pick(offer.label(), Command::Install(offer)), Item::Separator]);
+    }
     if !look.spaces.is_empty() {
         items.extend(look.spaces.iter().map(space));
         items.push(Item::Separator);

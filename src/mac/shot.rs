@@ -1,7 +1,8 @@
 //! Pictures of the app for its maker, light and dark, drawn from inside it:
 //! `--shot PATH OF`, where OF is "window", "refresh", "addresses", "quit", "leave", "leave NAME" of
-//! another space, a link or the name of an entry node, for its picker; or "closed", which draws nothing and
-//! leaves the app running without its window. Debug builds only.
+//! another space, a link or the name of an entry node, for its picker; "failed" for an install that
+//! did; or "closed", which draws nothing and leaves the app running without its window. Debug builds
+//! only.
 
 use std::path::{Path, PathBuf};
 
@@ -20,6 +21,7 @@ use objc2_foundation::{NSDate, NSDictionary, NSPoint, NSRect, NSRunLoop, NSSize,
 use super::bar::Bar;
 use super::{App, alert};
 use crate::app::{Desktop, leaving, quitting};
+use crate::model::{Answer, Offer};
 
 pub struct Shot {
     pub path: PathBuf,
@@ -71,6 +73,11 @@ impl Shot {
         }
         for items in [crate::menu::items, crate::menu::spaces] {
             app.with_look(items).iter().for_each(|item| println!("{item:?}"));
+        }
+        if self.of == "failed" {
+            app.model.borrow_mut().installing = Some(Offer::Install);
+            app.answered(Answer::Failed("this node can't run yet: the reason".into()));
+            pause(4000);
         }
         if self.of == "refresh" {
             app.refresh();

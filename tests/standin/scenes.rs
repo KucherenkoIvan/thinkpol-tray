@@ -182,6 +182,7 @@ pub fn connected() -> Status {
     };
     Status {
         connection: ConnectionState::Running.into(),
+        agent_version: "v0.4.0".into(),
         space_id: id("0a"),
         space_name: "home".into(),
         mode: Mode::Tunnel.into(),
@@ -226,8 +227,12 @@ fn neighbor(id: &str, transport: &str, ms: u64) -> Neighbor {
 }
 
 pub fn no_space() -> Status {
-    let mut status =
-        Status { mode: Mode::Tunnel.into(), connection: ConnectionState::Stopped.into(), ..Default::default() };
+    let mut status = Status {
+        mode: Mode::Tunnel.into(),
+        connection: ConnectionState::Stopped.into(),
+        agent_version: "v0.4.0".into(),
+        ..Default::default()
+    };
     down(&mut status, "no_space");
     status
 }

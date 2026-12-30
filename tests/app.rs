@@ -10,7 +10,7 @@ use thinkpol_tray::{app, menu, model, service};
 
 use app::{Desktop, Question, Yes};
 use menu::Command;
-use model::{Going, Look, Motion, Notice, Page};
+use model::{Answer, Bundled, Going, Look, Motion, Notice, Offer, Page};
 use standin::StandIn;
 use standin::scenes::{id, scene};
 
@@ -27,6 +27,7 @@ struct Noted {
     file: OnceCell<PathBuf>,
     at_login: Cell<Option<bool>>,
     ended: Cell<bool>,
+    installs: RefCell<Vec<Offer>>,
 }
 
 /// One test's at a time, since there is one queue.
@@ -53,6 +54,12 @@ impl Desktop for Noted {
         self.asked.borrow_mut().push((question.title + " " + &question.says, yes));
     }
     fn ask(&self) {}
+    fn bundled(&self) -> Option<Bundled> {
+        Some(Bundled { version: "v0.5.0".into(), in_applications: true })
+    }
+    fn install(&self, offer: Offer) {
+        self.installs.borrow_mut().push(offer);
+    }
     fn tell(&self, notice: Notice) {
         self.told.borrow_mut().push(notice);
     }
@@ -283,6 +290,32 @@ fn a_link_to_a_space_the_machine_is_in_joins_it_anew() {
     let look = running.until(|look| look.says == "417 702");
     assert!(look.failure.is_none() && look.spaces.is_empty(), "{look:?}");
     assert_eq!(joins().last(), Some(&format!("Join {}", said(&link))));
+}
+
+#[test]
+fn an_older_service_is_updated_once_and_only_by_a_click() {
+    let running = Running::new("connected");
+    let app = &running.app;
+    let update = Command::Install(Offer::Update);
+    app.command(update.clone());
+    running.until(|look| look.offer == Some(Offer::Update));
+    // From a menu that stayed open.
+    app.command(Command::Install(Offer::Install));
+    assert!(app.desktop.installs.borrow().is_empty());
+
+    app.command(update.clone());
+    app.command(update.clone());
+    assert_eq!(app.desktop.installs.take(), [Offer::Update]);
+    app.answered(Answer::Cancelled);
+    running.until(|look| look.offer == Some(Offer::Update) && look.failure.is_none());
+
+    app.command(update.clone());
+    running.service.change(|s| s.status.agent_version = "v0.5.0".into());
+    app.answered(Answer::Allowed);
+    let look = running.until(|look| matches!(look.page, Page::Space(_)));
+    assert!(look.offer.is_none() && look.failure.is_none());
+    app.command(update);
+    assert_eq!(app.desktop.installs.take(), [Offer::Update]);
 }
 
 #[test]

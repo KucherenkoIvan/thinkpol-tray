@@ -11,7 +11,7 @@ use tokio::runtime::Handle;
 use tokio::task::AbortHandle;
 
 use crate::menu::Command;
-use crate::model::{Answer, Going, Look, Model, Motion, Notice, Page, motion};
+use crate::model::{Answer, Bundled, Going, Look, Model, Motion, Notice, Offer, Page, motion};
 use crate::report;
 use crate::service::{self, Action, Failure, api};
 
@@ -34,6 +34,12 @@ pub trait Desktop: Sized + 'static {
     fn confirm(&self, question: Question, yes: Yes<Self>);
     /// Has the system ask an administrator to allow this user; the answer goes to [App::answered].
     fn ask(&self);
+    /// The service that the app brings, where no package or setup installs it.
+    fn bundled(&self) -> Option<Bundled> {
+        None
+    }
+    /// The same for an administrator to install that one.
+    fn install(&self, _: Offer) {}
     fn tell(&self, notice: Notice);
     /// Where the machine goes, or None that it stays, for a window that is another run of
     /// the app, or for that run's icon.
@@ -85,12 +91,14 @@ pub struct App<D> {
 
 impl<D: Desktop> App<D> {
     pub fn new(desktop: D, socket: PathBuf, start_socket: PathBuf, calls: Handle) -> App<D> {
+        let mut model = Model::new(D::kill_switch_told());
+        model.bundled = desktop.bundled();
         App {
             desktop,
             socket,
             start_socket,
             calls,
-            model: RefCell::new(Model::new(D::kill_switch_told())),
+            model: RefCell::new(model),
             look: RefCell::default(),
             watching: RefCell::default(),
             rejoining: RefCell::default(),
@@ -140,6 +148,7 @@ impl<D: Desktop> App<D> {
             Command::Act(action) => self.act(action),
             Command::Window => self.reopen(),
             Command::Allow => self.ask(),
+            Command::Install(offer) => self.install(offer),
             Command::StopJoin => self.stop_join(),
             Command::Activate(id) => self.activate(id),
             Command::Leave(id) => self.leave(id, None),
@@ -298,6 +307,16 @@ impl<D: Desktop> App<D> {
         self.model.borrow_mut().asking = true;
         self.render(None);
         self.desktop.ask();
+    }
+
+    fn install(&self, offer: Offer) {
+        // As in ask. Being installed, it is offered no more.
+        if self.with_look(|look| look.offer != Some(offer)) {
+            return;
+        }
+        self.model.borrow_mut().installing = Some(offer);
+        self.render(None);
+        self.desktop.install(offer);
     }
 
     pub fn answered(&self, answer: Answer) {

@@ -29,6 +29,12 @@ fn options() -> Option<Options> {
             "--uninstall" => options.uninstall = true,
             #[cfg(all(target_os = "macos", debug_assertions))]
             "--shot" => options.shot = Some(system::Shot { path: args.next()?.into(), of: args.next()? }),
+            // A place and a version, for the pictures: what the app would offer from there.
+            #[cfg(all(target_os = "macos", debug_assertions))]
+            "--bundled" => {
+                let in_applications = system::in_applications(args.next()?.as_ref());
+                options.bundled = Some(thinkpol_tray::model::Bundled { version: args.next()?, in_applications });
+            }
             #[cfg(target_os = "linux")]
             link if link.starts_with(system::LINKS) => {}
             _ => return None,
@@ -38,6 +44,11 @@ fn options() -> Option<Options> {
 }
 
 fn main() -> std::io::Result<()> {
+    #[cfg(target_os = "macos")]
+    for (name, _) in std::env::vars_os().filter(|(name, value)| system::takes_code(name, value)) {
+        // SAFETY: no other thread runs yet.
+        unsafe { std::env::remove_var(name) };
+    }
     let Some(options) = options() else {
         eprintln!("{USAGE}");
         std::process::exit(2);

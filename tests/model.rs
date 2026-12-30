@@ -7,7 +7,8 @@ use thinkpol_tray::{menu, model, service};
 
 use menu::{Command, Item, items};
 use model::{
-    Answer, Controls, Eye, Going, Link, Look, Model, Motion, Notice, Page, Tint, answer, clean, machine_name, motion,
+    Answer, Bundled, Controls, Eye, Going, Link, Look, Model, Motion, Notice, Offer, Page, Tint, answer, clean,
+    machine_name, motion,
 };
 use service::api::{
     self, ConnectionState, HealthLevel, JoinFailure, JoinState, Mode, NeighborState, Status, TransportChoice,
@@ -412,6 +413,110 @@ fn a_user_outside_the_group_can_be_allowed() {
     assert!(!offers(&model));
     model.heard(Ok(connected()), at(1));
     assert_eq!(model.look(), look(&connected()));
+}
+
+fn brings(version: &str, in_applications: bool) -> Model {
+    let mut model = Model::new(None);
+    model.bundled = Some(Bundled { version: version.into(), in_applications });
+    model
+}
+
+fn offered(model: &Model) -> Option<Offer> {
+    let look = model.look();
+    let picks: Vec<_> = items(&look)
+        .into_iter()
+        .filter_map(|item| match item {
+            Item::Pick { command: Command::Install(offer), .. } => Some(offer),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(picks, Vec::from_iter(look.offer), "the menu has what the window has");
+    look.offer
+}
+
+#[test]
+fn a_service_that_is_missing_can_be_installed() {
+    let mut model = brings("v0.5.0", true);
+    assert_eq!(offered(&model), None);
+    // One that is there and only doesn't run, answer or let the user in isn't missing.
+    for failure in [Failure::Stopped, Failure::NotStarting("no".into()), Failure::NotAnswering, Failure::NotInGroup] {
+        model.opened();
+        model.heard(Err(failure.clone()), at(0));
+        model.started(Err(failure));
+        assert_eq!(offered(&model), None);
+    }
+    model.heard(Err(Failure::NotInstalled), at(1));
+    let missing = model.look();
+    assert_eq!(offered(&model), Some(Offer::Install));
+
+    model.installing = Some(Offer::Install);
+    assert!(offered(&model).is_none() && model.look().says != missing.says);
+    model.asked(Answer::Cancelled);
+    assert_eq!(model.look(), missing);
+
+    model.installing = Some(Offer::Install);
+    model.asked(Answer::Failed(format!("{} the reason", "a long story ".repeat(20))));
+    let failure = model.look().failure.unwrap();
+    assert!(failure.contains("a long story") && clean(&failure).ends_with("the reason"), "{failure}");
+    assert_eq!(offered(&model), Some(Offer::Install));
+
+    model.installing = Some(Offer::Install);
+    model.asked(Answer::Allowed);
+    assert_eq!(offered(&model), None);
+    assert!(!model.heard(Ok(Status { agent_version: "v0.5.0".into(), ..connected() }), at(2)));
+    assert!(offered(&model).is_none() && model.look().failure.is_none());
+
+    let mut without = Model::new(None);
+    without.heard(Err(Failure::NotInstalled), at(0));
+    assert_eq!(offered(&without), None);
+}
+
+#[test]
+fn an_older_service_can_be_updated() {
+    for (bundled, runs, offer) in [
+        ("v0.5.0", "v0.4.0", true),
+        ("v0.10.0", "v0.9.3", true),
+        ("v0.4.0-12-gabcdef0", "v0.4.0", true),
+        ("v0.4.0-12-gabcdef0", "v0.4.0-9-g0123456-dirty", true),
+        ("v0.5.0", "v0.4.0-900-gabcdef0", true),
+        // As `go install` calls what comes before v0.4.1.
+        ("v0.5.0", "v0.4.1-0.20260102030405-abcdefabcdef", true),
+        ("v0.5.0", "v0.5.0", false),
+        ("v0.5.0-dirty", "v0.5.0-dirty", false),
+        ("v0.5.0-dirty", "v0.5.0", false),
+        ("v0.4.0", "v0.5.0", false),
+        ("v0.4.0", "v0.4.0-1-gabcdef0", false),
+        ("v0.4.0-900-gabcdef0", "v0.5.0", false),
+        // Nobody knows which of the two is the newer one.
+        ("abcdef0", "v0.4.0", false),
+        ("v0.5.0", "abcdef0", false),
+        ("abcdef0", "0123456", false),
+        ("dev", "dev", false),
+        ("v0.5.0", "", false),
+        ("", "v0.5.0", false),
+    ] {
+        let mut model = brings(bundled, true);
+        model.heard(Ok(Status { agent_version: runs.into(), ..connected() }), at(0));
+        assert_eq!(offered(&model), offer.then_some(Offer::Update), "{bundled} over {runs}");
+    }
+    // Wherever the service is.
+    for status in [no_space(), Status { isolation: "supervisor".into(), ..connected() }] {
+        let mut model = brings("v0.5.0", true);
+        model.heard(Ok(Status { agent_version: "v0.4.0".into(), ..status }), at(0));
+        assert_eq!(offered(&model), Some(Offer::Update));
+    }
+}
+
+#[test]
+fn an_app_outside_of_applications_installs_nothing() {
+    let mut model = brings("v0.5.0", false);
+    for answer in [Err(Failure::NotInstalled), Ok(connected())] {
+        model.heard(answer, at(0));
+        assert_eq!(offered(&model), None);
+        assert!(model.look().lines.iter().any(|line| line.contains("Applications")));
+    }
+    model.heard(Ok(Status { agent_version: "v0.5.0".into(), ..connected() }), at(1));
+    assert!(model.look().lines.is_empty());
 }
 
 #[test]

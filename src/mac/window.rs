@@ -26,7 +26,9 @@ use super::picker::{Picker, Row, chevron};
 use super::{Mac, app, resolved, text};
 use crate::app::Desktop;
 use crate::menu::{ALLOW, Command, SPLIT_TUNNELS, spaces};
-use crate::model::{Controls, Device, EntryNode, Eye, Link, Look, Motion, Page, THIS_MACHINE, Tint, machine_name};
+use crate::model::{
+    Controls, Device, EntryNode, Eye, Link, Look, Motion, Offer, Page, THIS_MACHINE, Tint, machine_name,
+};
 use crate::service::Action;
 use crate::service::api::{AddressAction, AddressRule, JoinRequest, Mode, TransportChoice};
 
@@ -237,7 +239,7 @@ struct Sheet {
 pub struct Ivars {
     window: Retained<NSWindow>,
     column: Retained<Column>,
-    shape: RefCell<Option<Shape>>,
+    shape: RefCell<Option<(Shape, Option<Offer>)>>,
     views: RefCell<Option<Views>>,
     controls: RefCell<Option<Controls>>,
     /// The open menu's.
@@ -388,6 +390,13 @@ define_class!(
             app().command(Command::Allow);
         }
 
+        #[unsafe(method(install:))]
+        fn install(&self, _: &AnyObject) {
+            if let Some(offer) = app().with_look(|look| look.offer) {
+                app().command(Command::Install(offer));
+            }
+        }
+
         /// Cmd+R, wherever in the window the keys go.
         #[unsafe(method(refresh:))]
         fn refresh(&self, _: &AnyObject) {
@@ -449,6 +458,12 @@ impl Window {
         window.makeKeyAndOrderFront(None);
     }
 
+    /// Now, and not when the main thread is next free.
+    pub fn draw(&self) {
+        self.ivars().window.displayIfNeeded();
+        CATransaction::flush();
+    }
+
     pub fn close(&self) {
         self.end_sheet();
         self.ivars().window.close();
@@ -468,7 +483,7 @@ impl Window {
             _ => None,
         };
         ivars.controls.replace(controls);
-        let shape = Shape::of(look);
+        let shape = (Shape::of(look), look.offer);
         if ivars.shape.borrow().as_ref() != Some(&shape) {
             ivars.shape.replace(Some(shape));
             self.build(look);
@@ -527,8 +542,13 @@ impl Window {
         let spaces = !look.spaces.is_empty();
         let (head, page) = match &look.page {
             Page::Nothing => {
-                let head = self.head(&[], false);
-                (Some(head), PageViews::Nothing)
+                let install = (look.offer == Some(Offer::Install)).then(|| {
+                    let install = button(Offer::Install.label(), self, sel!(install:), mtm);
+                    install.setKeyEquivalent(ns_string!("\r"));
+                    install
+                });
+                let controls: Vec<&NSView> = install.iter().map(|install| &***install as &NSView).collect();
+                (Some(self.head(&controls, false)), PageViews::Nothing)
             }
             Page::NotAllowed => {
                 let allow = button(ALLOW, self, sel!(allow:), mtm);
@@ -552,6 +572,12 @@ impl Window {
         column.insertArrangedSubview_atIndex(&lines, head.is_some().into());
         fill_width(column, &lines, 4.0);
         column.setCustomSpacing_afterView(10.0, &lines);
+        if look.offer == Some(Offer::Update) {
+            let update = button(Offer::Update.label(), self, sel!(install:), mtm);
+            let (frame, _) = self.add_group(&[row(&label("New version of the service", mtm), &[&update], mtm)]);
+            column.insertArrangedSubview_atIndex(&frame, isize::from(head.is_some()) + 1);
+            column.setCustomSpacing_afterView(14.0, &frame);
+        }
         self.ivars().views.replace(Some(Views { head, lines, page }));
     }
 

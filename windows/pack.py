@@ -6,28 +6,23 @@ licences, and files.sha256 with every other file's hash.
     pack.py THINKPOL-VPN
 """
 
-import hashlib, io, json, os, shutil, subprocess, sys, tarfile, tempfile, urllib.request, zipfile
+import hashlib, io, json, os, shutil, sys, tarfile, tempfile, urllib.request, zipfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(HERE))
+sys.dont_write_bytecode = True
+from licences import licences, says, write
+
 TARGET = "x86_64-pc-windows-gnullvm"
 OUT = HERE / "target/windows/thinkpol"
 CARGOS_OWN = {"build", "deps", "examples", "incremental"}
-
-
-def says(*command, cwd=HERE, **env):
-    return subprocess.run(command, cwd=cwd, env=os.environ | env, check=True, stdout=subprocess.PIPE, text=True).stdout
 
 
 def build(package, **env):
     says("cargo", "build", "--release", "--package", package, "--target", TARGET, **env)
     target = json.loads(says("cargo", "metadata", "--no-deps", "--format-version", "1"))["target_directory"]
     return Path(target, TARGET, "release")
-
-
-def texts(folder):
-    names = ("licen", "copying", "notice")
-    return [f for f in sorted(Path(folder).iterdir()) if f.is_file() and f.name.lower().startswith(names)]
 
 
 class Package(io.RawIOBase):
@@ -61,9 +56,8 @@ class Package(io.RawIOBase):
         return max(n, 0)
 
 
-def licences(vpn):
-    """Whose, and their texts: (name, [text])."""
-    yield "thinkpol", [(HERE / "LICENSE").read_text(), (vpn / "LICENSE").read_text()]
+def microsofts(vpn):
+    """And Wintun's, as licences has the others."""
     with zipfile.ZipFile(next((vpn / "bin").glob("wintun-*.zip"))) as wintun:
         yield "Wintun", [wintun.read("wintun/LICENSE.txt").decode()]
     # The build keeps nothing of Microsoft's packages but the files, so these are read there.
@@ -72,17 +66,6 @@ def licences(vpn):
         with zipfile.ZipFile(io.BufferedReader(Package(*package.name.split("-", 1)), 1 << 16)) as nuget:
             names = [n for n in nuget.namelist() if n.lower() in ("license.txt", "notice.txt")]
             yield package.name, [nuget.read(name).decode("utf-8-sig") for name in names]
-    crates = json.loads(says("cargo", "metadata", "--format-version", "1", "--filter-platform", TARGET))["packages"]
-    for crate in crates:
-        if crate["source"]:
-            files = texts(Path(crate["manifest_path"]).parent)
-            yield f"{crate['name']} {crate['version']}, {crate['license']}", [f.read_text() for f in files]
-    module = "{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}}\t{{.Dir}}{{end}}{{end}}"
-    go = says("go", "list", "-deps", "-tags", "wintun_embed", "-f", module, "./cmd/thinkpol", cwd=vpn, GOOS="windows")
-    for line in sorted(set(filter(None, go.splitlines()))):
-        name, folder = line.split("\t")
-        yield name, [f.read_text() for f in texts(folder)]
-    yield "Go", [f.read_text() for f in texts(says("go", "env", "GOROOT", cwd=vpn).strip())]
 
 
 def main():
@@ -98,13 +81,7 @@ def main():
             shutil.copy(file, OUT)
     shutil.copy(built / "thinkpol-tray.exe", OUT)
     shutil.copy(vpn / "bin/thinkpol.exe", OUT)
-    whose = {}
-    for name, all in licences(vpn):
-        if not all:
-            print(f"no licence text: {name}")
-        whose.setdefault("\n\n".join(all).strip(), []).append(name)
-    parts = ["\n".join(names) + "\n\n" + text for text, names in whose.items()]
-    (OUT / "licences.txt").write_text(("\n\n" + "=" * 78 + "\n\n").join(parts) + "\n")
+    write([*licences(vpn, TARGET, "windows", "wintun_embed"), *microsofts(vpn)], OUT / "licences.txt")
 
     files = sorted(f for f in OUT.rglob("*") if f.is_file())
     sums = [f"{hashlib.sha256(f.read_bytes()).hexdigest()}  {f.relative_to(OUT).as_posix()}\n" for f in files]

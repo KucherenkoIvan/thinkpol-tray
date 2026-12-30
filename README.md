@@ -39,7 +39,7 @@ cargo run -- --socket /tmp/standin/api.sock --start-socket /tmp/standin/start.so
 
 Give the app both sockets, or it uses the real service. An eye appears in the menu bar. It is open when connected and crossed out when not. Red means that something keeps the connection from working. Orange means that the kill switch, which stops internet traffic while the connection is down, is off or not in force. Ctrl+C ends either program.
 
-To use it for real, install the [thinkpol service](https://github.com/KucherenkoIvan/thinkpol-vpn#try-it) and build the app with `make app`. For Windows and Linux you build a package that has the service in it, as [Building](docs/building.md) says.
+To use it for real, build it as [Building](docs/building.md) says. On each system the [thinkpol service](https://github.com/KucherenkoIvan/thinkpol-vpn) comes with it.
 
 ## How it is put together
 

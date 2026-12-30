@@ -8,6 +8,10 @@ Every build needs Rust 1.101 and `protoc`.
 make app    # target/thinkpol.app, signed for this machine only
 ```
 
+It needs Python 3, Go, and a checkout of [thinkpol-vpn](https://github.com/KucherenkoIvan/thinkpol-vpn) beside this one, or `VPN=<path>`. Its `thinkpol`, for Apple Silicon, goes into the app.
+
+Put the app into Applications and press **Install**: from any other place it installs nothing. An administrator's answer has root copy that `thinkpol` out of the app, compare its hash with the one that the app took at the click, and run `thinkpol service install`. Where an older service runs, the button is **Update**, for `thinkpol service update`. It compares the versions that `git describe` made, so a build from a checkout without tags is never offered as an update.
+
 The app needs macOS 14 or later. Opened from its bundle for the first time, it adds itself to the login items; System Settings takes it out again.
 
 ## Windows
@@ -44,14 +48,14 @@ With a scene's name after the socket it starts in that one, with a wrong name it
 
 On Windows the socket is a pipe's path, `\\.\pipe\standin`, and the stand-in runs as an administrator: the app talks to no other's pipe. Give the app the name of a service that isn't there as `--start-socket`.
 
-A debug build also draws itself, light and dark, into PNG files: `--shot PATH window` (or `addresses`, `quit`, `leave`, `leave NAME` of another space, a join link, an entry node's name for its picker).
+A debug build also draws itself, light and dark, into PNG files: `--shot PATH window` (or `addresses`, `quit`, `leave`, `leave NAME` of another space, a join link, an entry node's name for its picker, `failed` for an install that did). `--bundled /Applications/thinkpol.app v0.5.0` has it offer that version of the service as from that place: press nothing then.
 
 ## The code
 
 - `src/service.rs`, `src/model.rs`, `src/menu.rs`: the calls, what the app shows for what the service answers, and the menu's contents. They draw nothing; `src/service/` has each system's way to the service.
 - `src/report.rs`: Save report has the installed thinkpol write it (`thinkpol report -save`), and writes a few lines itself where that can't.
-- `src/mac/`: AppKit, through [objc2](https://github.com/madsmtm/objc2).
+- `src/mac/`: AppKit, through [objc2](https://github.com/madsmtm/objc2). `administrator.rs` has what asks for an administrator.
 - `src/win/`: the icon and its menu, which run all day, and the window, a second run of the program that ends when it is closed. WinUI, through [windows-reactor](https://crates.io/crates/windows-reactor), is only in the window's. `administrator.rs` has what asks for an administrator.
 - `src/linux/`: GTK and libadwaita. `tray.rs` is the eye and its menu over D-Bus, for a desktop that shows StatusNotifierItem; without one the window does everything. `linux/package/` is what the package has besides the two programs.
-- `windows/setup/` is the setup, and `windows/pack.py` makes it.
-- `proto/localapi.proto` is thinkpol-vpn's `proto/thinkpol/localapi/v1/localapi.proto` as of its commit b8ac36ed.
+- `windows/setup/` is the setup, and `windows/pack.py` makes it. `licences.py` collects the licences for it and for the Mac's app.
+- `proto/localapi.proto` is thinkpol-vpn's `proto/thinkpol/localapi/v1/localapi.proto` as of its commit 28b9e4e8.
