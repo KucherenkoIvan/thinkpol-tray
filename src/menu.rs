@@ -115,13 +115,13 @@ fn settings(controls: &Controls, items: &mut Vec<Item>) {
             value: SPLIT_TUNNELS.iter().find(|(name, _)| picked(*name)).map_or("", |(_, label)| label),
             picks: SPLIT_TUNNELS.map(|(name, label)| act(label, picked(name), Action::SplitTunnel(name))).into(),
         });
-        items.push(act("Kill switch", controls.kill_switch, Action::KillSwitch(!controls.kill_switch)));
-        items.push(act(
-            "Allow local network",
-            controls.allow_local_network,
-            Action::AllowLocalNetwork(!controls.allow_local_network),
-        ));
     }
+    items.push(act("Kill switch", controls.kill_switch, Action::KillSwitch(!controls.kill_switch)));
+    items.push(act(
+        "Allow local network",
+        controls.allow_local_network,
+        Action::AllowLocalNetwork(!controls.allow_local_network),
+    ));
     let boot = controls.connect_on_boot;
     items.extend([act("Connect at start", boot, Action::ConnectOnBoot(!boot)), Item::Separator]);
 }

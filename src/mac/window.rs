@@ -671,8 +671,8 @@ impl Window {
         let connect_on_boot = small(CONNECT_AT_START, "Connect at start");
         self.add_title(THIS_MACHINE);
         self.add_group(&[
-            tunnel_row("Kill switch", &kill_switch),
-            tunnel_row("Allow local network", &allow_local_network),
+            row(&label("Kill switch", mtm), &[&kill_switch], mtm),
+            row(&label("Allow local network", mtm), &[&allow_local_network], mtm),
             row(&label("Connect at start", mtm), &[&connect_on_boot], mtm),
         ]);
 
@@ -1055,11 +1055,8 @@ fn update_space(views: &SpaceViews, controls: &Controls) {
         }
     }
     views.devices.show(&controls.devices);
-    // Off as they show in LAN, where neither applies.
-    set(&views.kill_switch, controls.kill_switch && tunnel);
-    views.kill_switch.setEnabled(tunnel);
-    set(&views.allow_local_network, controls.allow_local_network && tunnel);
-    views.allow_local_network.setEnabled(tunnel);
+    set(&views.kill_switch, controls.kill_switch);
+    set(&views.allow_local_network, controls.allow_local_network);
     set(&views.connect_on_boot, controls.connect_on_boot);
     views.leave.setTitle(&text(&format!("Leave {}…", controls.space)));
     views.tunnel_only.iter().for_each(|name| grey(name, !tunnel));

@@ -478,15 +478,10 @@ impl Rows {
             self.group("Connections", &links);
         }
 
-        // Off as they show in LAN, where neither applies.
-        let kill_switch = self.switch("Kill switch", |c| c.kill_switch && !c.lan, Action::KillSwitch);
-        let local = self.switch("Allow local network", |c| c.allow_local_network && !c.lan, Action::AllowLocalNetwork);
+        let kill_switch = self.switch("Kill switch", |c| c.kill_switch, Action::KillSwitch);
+        let local = self.switch("Allow local network", |c| c.allow_local_network, Action::AllowLocalNetwork);
         let boot = self.switch("Connect at start", |c| c.connect_on_boot, Action::ConnectOnBoot);
-        self.group(THIS_MACHINE, &[kill_switch.clone().upcast(), local.clone().upcast(), boot.upcast()]);
-        self.of_space(move |controls| {
-            kill_switch.set_sensitive(!controls.lan);
-            local.set_sensitive(!controls.lan);
-        });
+        self.group(THIS_MACHINE, &[kill_switch.upcast(), local.upcast(), boot.upcast()]);
 
         let leave = row(&format!("Leave {}…", controls.space));
         leave.set_activatable(true);

@@ -246,6 +246,21 @@ fn a_click_shows_until_the_service_says_what_became_of_it() {
 }
 
 #[test]
+fn lan_has_the_kill_switch_as_it_is_set() {
+    for on in [true, false] {
+        let mut lan = Status { mode: Mode::Lan.into(), ..connected() };
+        let kill_switch = lan.kill_switch.as_mut().unwrap();
+        (kill_switch.on, kill_switch.active, kill_switch.allow_local_network) = (on, false, !on);
+        let mut model = hearing(&lan);
+        let look = model.look();
+        assert_eq!((controls(&look).kill_switch, controls(&look).allow_local_network), (on, !on));
+        assert_eq!((look.tint, look.lines, model.notices(at(0))), (Tint::Plain, vec![], vec![]));
+        model.begin(Action::KillSwitch(!on));
+        assert_eq!(controls(&model.look()).kill_switch, !on);
+    }
+}
+
+#[test]
 fn links_show_how_they_do_only_while_connected() {
     let links =
         |status: &Status| controls(&look(status)).entry_nodes.iter().map(|r| r.link.clone()).collect::<Vec<_>>();
@@ -563,6 +578,14 @@ fn the_member_hears_of_the_kill_switch_when_it_goes_off_and_daily() {
     assert_eq!(hear(&off, DAY + 4), [Notice::KillSwitchOff]);
     let lan = Status { mode: Mode::Lan.into(), ..off.clone() };
     assert_eq!(hear(&lan, 3 * DAY), []);
+    // On all the while, it is none on the way through LAN and back.
+    let mut lan = Status { mode: Mode::Lan.into(), ..connected() };
+    lan.kill_switch.as_mut().unwrap().active = false;
+    let mut starting = connected();
+    starting.kill_switch.as_mut().unwrap().enforced = false;
+    for (i, status) in [&connected(), &lan, &starting, &connected()].into_iter().enumerate() {
+        assert_eq!(hear(status, 3 * DAY + 1 + i as u64), []);
+    }
 }
 
 #[test]
@@ -1106,7 +1129,7 @@ fn only_a_change_moves_the_eye() {
 }
 
 #[test]
-fn the_menu_leaves_out_what_lan_doesnt_use() {
+fn the_menu_leaves_out_only_the_split_tunnel_in_lan() {
     let commands = |status: &Status| {
         let mut commands = vec![];
         for item in items(&look(status)) {
@@ -1125,8 +1148,9 @@ fn the_menu_leaves_out_what_lan_doesnt_use() {
     assert_eq!(commands(&connected()), wanted);
     assert_eq!(commands(&two_spaces())[2..], wanted);
     let lan = Status { mode: Mode::Lan.into(), ..connected() };
-    let wanted: Vec<_> = [act(Action::Disconnect), act(Action::ConnectOnBoot(false))].into_iter().chain(ends).collect();
     assert_eq!(commands(&lan), wanted);
+    let has_split_tunnel = |status| items(&look(status)).iter().any(|item| matches!(item, Item::Sub { .. }));
+    assert_eq!((has_split_tunnel(&connected()), has_split_tunnel(&lan)), (true, false));
 }
 
 #[test]

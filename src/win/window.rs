@@ -527,9 +527,8 @@ impl Build<'_> {
         }
 
         self.title(THIS_MACHINE);
-        // Off as they show in LAN, where neither applies.
-        self.switch("Kill switch", controls.kill_switch && tunnel, tunnel, |on| Message::Act(Action::KillSwitch(on)));
-        self.switch("Allow local network", controls.allow_local_network && tunnel, tunnel, |on| {
+        self.switch("Kill switch", controls.kill_switch, true, |on| Message::Act(Action::KillSwitch(on)));
+        self.switch("Allow local network", controls.allow_local_network, true, |on| {
             Message::Act(Action::AllowLocalNetwork(on))
         });
         self.switch("Connect at start", controls.connect_on_boot, true, |on| Message::Act(Action::ConnectOnBoot(on)));
@@ -740,8 +739,8 @@ fn changes(look: &Look, action: &Action) -> bool {
     match action {
         Action::Connect => !controls.on,
         Action::Disconnect => controls.on,
-        Action::KillSwitch(on) => tunnel && controls.kill_switch != *on,
-        Action::AllowLocalNetwork(on) => tunnel && controls.allow_local_network != *on,
+        Action::KillSwitch(on) => controls.kill_switch != *on,
+        Action::AllowLocalNetwork(on) => controls.allow_local_network != *on,
         Action::ConnectOnBoot(on) => controls.connect_on_boot != *on,
         Action::SplitTunnel(name) => tunnel && controls.split_tunnel != *name,
         Action::Mode(mode) => controls.lan != (*mode == Mode::Lan),
