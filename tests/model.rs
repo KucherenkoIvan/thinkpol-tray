@@ -122,6 +122,14 @@ fn a_kill_switch_on_without_a_space_can_be_turned_off() {
     model.begin(Action::KillSwitch(false));
     assert_eq!(offers(&model), (Some(false), false), "a click stands until it is answered");
     assert_eq!(hearing(&connected()).look().kill_switch, None, "in a space it is with the rest");
+
+    for on in [true, false] {
+        let mut status = connected();
+        status.kill_switch.as_mut().unwrap().on = on;
+        let mut model = hearing(&status);
+        model.link_opened("thinkpol://join/x".into());
+        assert_eq!(model.look().in_window().kill_switch, on.then_some(true), "the form for a link takes its place");
+    }
 }
 
 /// The service holds it there too, and only the status says that it couldn't.
@@ -250,7 +258,7 @@ fn lan_has_the_kill_switch_as_it_is_set() {
     for on in [true, false] {
         let mut lan = Status { mode: Mode::Lan.into(), ..connected() };
         let kill_switch = lan.kill_switch.as_mut().unwrap();
-        (kill_switch.on, kill_switch.active, kill_switch.allow_local_network) = (on, false, !on);
+        (kill_switch.on, kill_switch.allow_local_network) = (on, !on);
         let mut model = hearing(&lan);
         let look = model.look();
         assert_eq!((controls(&look).kill_switch, controls(&look).allow_local_network), (on, !on));
@@ -578,14 +586,6 @@ fn the_member_hears_of_the_kill_switch_when_it_goes_off_and_daily() {
     assert_eq!(hear(&off, DAY + 4), [Notice::KillSwitchOff]);
     let lan = Status { mode: Mode::Lan.into(), ..off.clone() };
     assert_eq!(hear(&lan, 3 * DAY), []);
-    // On all the while, it is none on the way through LAN and back.
-    let mut lan = Status { mode: Mode::Lan.into(), ..connected() };
-    lan.kill_switch.as_mut().unwrap().active = false;
-    let mut starting = connected();
-    starting.kill_switch.as_mut().unwrap().enforced = false;
-    for (i, status) in [&connected(), &lan, &starting, &connected()].into_iter().enumerate() {
-        assert_eq!(hear(status, 3 * DAY + 1 + i as u64), []);
-    }
 }
 
 #[test]

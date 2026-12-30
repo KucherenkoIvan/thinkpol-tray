@@ -96,8 +96,11 @@ impl Look {
         if !self.link_waits {
             return self.clone();
         }
+        // The form takes the place of the page that has it.
+        let on = matches!(&self.page, Page::Space(controls) if controls.kill_switch);
+        let kill_switch = self.kill_switch.or(on.then_some(true));
         let page = Page::Join { has_link: true };
-        Look { says: String::new(), lines: vec![], spaces: vec![], page, ..self.clone() }
+        Look { says: String::new(), lines: vec![], kill_switch, spaces: vec![], page, ..self.clone() }
     }
 }
 

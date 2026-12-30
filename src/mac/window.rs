@@ -222,6 +222,8 @@ struct Views {
     head: Option<Head>,
     /// The refusal and the problems.
     lines: Retained<NSTextField>,
+    /// Without a space's page, the one that is on: its group and the switch.
+    kill_switch_now: Option<(Retained<NSView>, Retained<NSSwitch>)>,
     page: PageViews,
 }
 
@@ -540,6 +542,14 @@ impl Window {
         window.setTitle(&text(title));
 
         let spaces = !look.spaces.is_empty();
+        let kill_switch_now = matches!(look.page, Page::Join { .. } | Page::Joining { .. }).then(|| {
+            if spaces {
+                self.add_spaces();
+            }
+            let name = "Kill switch on this Mac";
+            let switch = self.switch(KILL_SWITCH, name, NSControlSize::Small);
+            (self.add_group(&[row(&label(name, mtm), &[&switch], mtm)]).0, switch)
+        });
         let (head, page) = match &look.page {
             Page::Nothing => {
                 let install = (look.offer == Some(Offer::Install)).then(|| {
@@ -565,8 +575,8 @@ impl Window {
                 let head = self.head(&[&refreshing, &on], spaces);
                 (Some(head), PageViews::Space(self.space(refreshing, on, controls)))
             }
-            Page::Join { has_link } => (None, PageViews::Join(self.join_form(!has_link, spaces))),
-            Page::Joining { .. } => (None, PageViews::Joining(self.joining(spaces))),
+            Page::Join { has_link } => (None, PageViews::Join(self.join_form(!has_link))),
+            Page::Joining { .. } => (None, PageViews::Joining(self.joining())),
         };
         // Under the head, over the rest.
         column.insertArrangedSubview_atIndex(&lines, head.is_some().into());
@@ -578,7 +588,7 @@ impl Window {
             column.insertArrangedSubview_atIndex(&frame, isize::from(head.is_some()) + 1);
             column.setCustomSpacing_afterView(14.0, &frame);
         }
-        self.ivars().views.replace(Some(Views { head, lines, page }));
+        self.ivars().views.replace(Some(Views { head, lines, kill_switch_now, page }));
     }
 
     fn head(&self, controls: &[&NSView], spaces: bool) -> Head {
@@ -723,11 +733,8 @@ impl Window {
         menu
     }
 
-    fn join_form(&self, asks_link: bool, spaces: bool) -> JoinViews {
+    fn join_form(&self, asks_link: bool) -> JoinViews {
         let mtm = self.mtm();
-        if spaces {
-            self.add_spaces();
-        }
         let switch = |name: &str| {
             let switch = self.switch(0, name, NSControlSize::Small);
             set(&switch, true);
@@ -759,11 +766,8 @@ impl Window {
         form
     }
 
-    fn joining(&self, spaces: bool) -> JoiningViews {
+    fn joining(&self) -> JoiningViews {
         let mtm = self.mtm();
-        if spaces {
-            self.add_spaces();
-        }
         let views = JoiningViews { join_code: label("", mtm), until: label("", mtm) };
         let semibold = unsafe { NSFontWeightSemibold };
         views.join_code.setFont(Some(&NSFont::monospacedDigitSystemFontOfSize_weight(34.0, semibold)));
@@ -806,6 +810,10 @@ impl Window {
             lines.insert(0, &look.says);
         }
         show_lines(&views.lines, &lines);
+        if let Some((group, switch)) = &views.kill_switch_now {
+            group.setHidden(look.kill_switch.is_none());
+            set(switch, look.kill_switch == Some(true));
+        }
 
         match (&views.page, &look.page) {
             (PageViews::Space(views), Page::Space(controls)) => update_space(views, controls),
