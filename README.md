@@ -1,58 +1,56 @@
 # thinkpol-tray
 
-The desktop app of [thinkpol-vpn](https://github.com/KucherenkoIvan/thinkpol-vpn), for the Mac, Windows 11 and Linux: an eye in the menu bar, the taskbar or the panel and one window, native and light. It talks to the thinkpol service on the same machine.
+The desktop app of [thinkpol](https://github.com/KucherenkoIvan/thinkpol-vpn), a private network for your own people: your computers, phones and rented servers, wherever they are. Such a network is called a **space**. The app is an icon in the menu bar, the taskbar or the panel, and one window: connect and disconnect, join a space by a link, pick where your internet traffic leaves, see what is wrong.
 
-    make app      # target/thinkpol.app, signed for this machine only
-    make test
-    make lint
+<img src="docs/images/desktop-app.png" width="320" alt="The app on a Mac with example data, connected: the exit in use, what goes through the tunnel, two servers with their response times, and the kill switch.">
 
-The build needs Rust 1.101 and `protoc`. The app needs macOS 14.
+It is for the people who use a space. Whoever runs one draws it in [thinkpol-admin](https://github.com/KucherenkoIvan/thinkpol-admin). The app does no networking itself. It controls the thinkpol service on the same computer.
 
-    make windows  # target/windows/thinkpol-setup.exe: the file that somebody gets
-    make lint-windows
+## How far it is
 
-These build on the Mac too, or on Linux. They need [llvm-mingw](https://github.com/mstorsjo/llvm-mingw) on the PATH and `rustup target add x86_64-pc-windows-gnullvm`; `make windows` also needs Go and a thinkpol-vpn checkout beside this one, or `VPN=PATH`. In the setup are the app, WinUI's own files, `thinkpol.exe`, the licences and a list of every file's hash. It unpacks them to a new folder and has that `thinkpol.exe` copy them to Program Files as an administrator, which checks each file on the way. Without `make windows` nothing is in it, and it installs nothing.
+Early and little used. Nobody from outside has reviewed its security. The app and the service have to match, so build both from their newest commits. There are no files to download yet, so you build it yourself.
 
-### Linux
+The app hides nothing by itself. What others can see of a space's traffic is on [thinkpol-vpn's page](https://github.com/KucherenkoIvan/thinkpol-vpn#what-it-hides-and-what-it-doesnt).
 
-A member downloads `thinkpol.deb`, for Ubuntu 24.04 and later on an ordinary PC, and opens it: App Center installs it.
-Then they open thinkpol from the applications and press **Allow this user**, once.
-A newer `thinkpol.deb` installs over it the same way; removing it leaves the keys and the settings.
+## What it runs on
 
-It is GTK 4.14 and libadwaita 1.5, and builds in an image, on any machine with Docker:
+| System | Drawn with |
+|---|---|
+| macOS 14 or later | AppKit |
+| Windows 11, x86-64 | WinUI |
+| Ubuntu 24.04 or later, x86-64 | GTK and libadwaita |
 
-    docker build --target build -t thinkpol-tray-build linux
-    linux/build.sh cargo build
-    linux/build.sh cargo clippy --lib --bins --tests --example standin -- -D warnings
-    linux/pack.sh ../thinkpol-vpn   # target/linux/thinkpol.deb; needs Go
+## Try it
 
-    docker build --target desktop -t thinkpol-tray-desktop linux
-    linux/test-package.sh thinkpol-tray-desktop target/linux/thinkpol.deb
+You can look at the app without the service. A stand-in answers in its place and changes nothing on the computer. On a Mac you need Git, [Rust](https://rustup.rs) 1.101 or later and `protoc` (`brew install protobuf`):
 
-The test installs, updates, breaks and removes the package in a container with systemd. `linux/pictures.py` takes pictures of it on Ubuntu's own desktop, on a screen that isn't there.
+```sh
+git clone https://github.com/KucherenkoIvan/thinkpol-tray
+cd thinkpol-tray
+mkdir /tmp/standin
+cargo run --example standin -- /tmp/standin/api.sock
+```
 
-The eye is open when connected, crossed out when not, red when nobody in the space answers and orange while the kill switch is off. While connecting its pupil spins; while an admin decides on a join request it is an hourglass. In the panel on Linux neither moves.
+And in a second terminal, in the same folder:
 
-## Without the service
+```sh
+cargo run -- --socket /tmp/standin/api.sock --start-socket /tmp/standin/start.sock
+```
 
-The stand-in serves the same calls and changes nothing on the machine:
+Give the app both sockets, or it uses the real service. An eye appears in the menu bar. It is open when connected and crossed out when not. Red means that something keeps the connection from working. Orange means that the kill switch, which stops internet traffic while the connection is down, is off or not in force. Ctrl+C ends either program.
 
-    mkdir /tmp/standin
-    cargo run --example standin -- /tmp/standin/api.sock [SCENE]
-    cargo run -- --socket /tmp/standin/api.sock --start-socket /tmp/standin/start.sock
+To use it for real, install the [thinkpol service](https://github.com/KucherenkoIvan/thinkpol-vpn#try-it) and build the app with `make app`. For Windows and Linux you build a package that has the service in it, as [Building](docs/building.md) says.
 
-Without a right scene it lists them; a line on its input changes to another. Give the app both sockets, or it uses the real service. Not run from its bundle, the app prints its notifications.
+## How it is put together
 
-On Windows the socket is a pipe's path, `\\.\pipe\standin`, and the stand-in runs as an administrator: the app talks to no other's pipe. Give the app the name of a service that isn't there as `--start-socket`.
+One Rust program with a part of its own for each system: `src/mac`, `src/win`, `src/linux`. What the app shows for what the service answers is in `src/model.rs`, the same for all three. More is in [Building](docs/building.md#the-code).
 
-A debug build also draws itself, light and dark, into PNG files: `--shot PATH window` (or `addresses`, `quit`, `leave`, `leave NAME` of another space, a join link, an entry node's name for its picker).
+It is one of five repositories; [thinkpol-vpn](https://github.com/KucherenkoIvan/thinkpol-vpn#how-it-is-put-together) says how they belong together.
 
-## The code
+## Problems
 
-- `src/service.rs`, `src/model.rs`, `src/menu.rs`: the calls, what the app shows for what the service answers, and the menu's contents. They draw nothing; `src/service/` has each system's way to the service.
-- `src/report.rs`: Save report has the installed thinkpol write it (`thinkpol report -save`), and writes a few lines itself where that can't.
-- `src/mac/`: AppKit, through [objc2](https://github.com/madsmtm/objc2).
-- `src/win/`: the icon and its menu, which run all day, and the window, a second run of the program that ends when it is closed. WinUI, through [windows-reactor](https://crates.io/crates/windows-reactor), is only in the window's. `administrator.rs` has what asks for an administrator.
-- `src/linux/`: GTK and libadwaita. `tray.rs` is the eye and its menu over D-Bus, for a desktop that shows StatusNotifierItem; without one the window does everything. `linux/package/` is what the package has besides the two programs.
-- `windows/setup/` is the setup, and `windows/pack.py` makes it.
-- `proto/localapi.proto` is thinkpol-vpn's `proto/thinkpol/localapi/v1/localapi.proto` as of its commit b8ac36ed.
+Something doesn't work: [open an issue](https://github.com/KucherenkoIvan/thinkpol-tray/issues). A security hole: [report it privately](SECURITY.md). To change something: [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Licence
+
+[MIT](LICENSE)
