@@ -93,8 +93,8 @@ mod tests {
     #[test]
     fn a_name_stays_one_word_whatever_is_in_it() {
         for name in [
-            "olya",
-            "olya smith",
+            "ann",
+            "ann smith",
             "o'brien",
             "'; echo out; '",
             "\" & (do shell script \"echo out\") & \"",
@@ -102,7 +102,7 @@ mod tests {
             r#"\" \\" \'"#,
             "$(echo out) `echo out` $HOME * ~ # %s !!",
             "-d",
-            "Оля 🦉",
+            "Ελένη 🦉",
         ] {
             // Says the words instead of changing the group.
             let script = adding(name)

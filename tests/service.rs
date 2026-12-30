@@ -348,7 +348,7 @@ fn a_joining_is_followed_to_its_end() {
         service.serve(&socket);
         let request = |link: &str| api::JoinRequest {
             link: link.into(),
-            name: "olya-laptop".into(),
+            name: "anns-laptop".into(),
             lan: true,
             tunnel: true,
             kill_switch: true,
@@ -377,7 +377,7 @@ fn a_joining_is_followed_to_its_end() {
         stop_join(&socket).await.unwrap();
         assert!(service.change(|s| s.join.is_none()));
         let calls = service.change(|s| s.calls.clone());
-        assert_eq!(calls, ["Join thinkpol://join/x olya-laptop true true true", "StopJoin"]);
+        assert_eq!(calls, ["Join thinkpol://join/x anns-laptop true true true", "StopJoin"]);
     });
 }
 

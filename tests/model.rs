@@ -550,7 +550,7 @@ fn a_link_opens_the_form_and_the_joining_goes_to_its_end() {
 #[test]
 fn an_opened_link_is_joined_whole() {
     let link = format!("thinkpol://join/{}", "x".repeat(300));
-    let form = |link: &str| api::JoinRequest { link: link.into(), name: "olya-laptop".into(), ..Default::default() };
+    let form = |link: &str| api::JoinRequest { link: link.into(), name: "anns-laptop".into(), ..Default::default() };
     let mut model = hearing(&no_space());
     assert_eq!(model.join_request(form("typed")), form("typed"));
     model.link_opened(link.clone());
@@ -1032,8 +1032,8 @@ fn strings_lose_what_could_disguise_them() {
 
 #[test]
 fn a_machines_name_is_one_a_space_takes() {
-    assert_eq!(machine_name("Olya’s MacBook Pro (2)"), "olyas-macbook-pro-2");
-    assert_eq!(machine_name("  Оля  "), "");
+    assert_eq!(machine_name("Ann’s Laptop Pro (2)"), "anns-laptop-pro-2");
+    assert_eq!(machine_name("  Ελένη  "), "");
     assert_eq!(machine_name(&format!("{}-b", "a".repeat(62))), "a".repeat(62));
 }
 
